@@ -23,6 +23,7 @@ def add_missing_columns():
             "segment": "VARCHAR(30)",
             "cajas_puestas": "INTEGER",
             "cajas_faltaron": "INTEGER",
+            "no_se_compra": "BOOLEAN",
         },
     }
     inspector = inspect(engine)

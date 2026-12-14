@@ -201,6 +201,7 @@ class VisitSKUActionOut(BaseModel):
     segment: Optional[str] = None
     cajas_puestas: Optional[int] = None
     cajas_faltaron: Optional[int] = None
+    no_se_compra: Optional[bool] = None
     facings_count: Optional[int] = None
     notes: Optional[str] = None
     sku: Optional[SKUOut] = None
@@ -215,6 +216,7 @@ class SkuReportItem(BaseModel):
     sku_id: int
     cajas_puestas: int = 0
     cajas_faltaron: int = 0
+    no_se_compra: bool = False
     photo_ids: list[int] = []
 
 
