@@ -185,7 +185,6 @@ app.include_router(chat.router)
 app.include_router(annotations.router)
 app.include_router(reports.router)
 app.include_router(work_items.router)
-app.include_router(sellers.router)
 app.include_router(sellers.visit_router)
 
 @app.get("/api/health")

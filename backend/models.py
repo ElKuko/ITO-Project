@@ -429,7 +429,9 @@ class ImageAnnotation(Base):
 
 
 class Seller(Base):
-    """A distributor's sales representative who receives replenishment requests."""
+    """Who receives replenishment requests: one row per distributor (Ballester,
+    Méndez y Compañía), created automatically. The merchandiser picks the actual
+    contact in WhatsApp/SMS, so no phone is needed."""
     __tablename__ = "sellers"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -439,27 +441,11 @@ class Seller(Base):
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
 
-    assignments = relationship("SellerAssignment", back_populates="seller", cascade="all, delete-orphan")
-
-
-class SellerAssignment(Base):
-    """Which seller handles a SKU at a store. Empty store/SKU means "any": the most
-    specific match wins (store+SKU, then store, then SKU, then the default for all)."""
-    __tablename__ = "seller_assignments"
-
-    id = Column(Integer, primary_key=True, index=True)
-    seller_id = Column(Integer, ForeignKey("sellers.id"), nullable=False)
-    store_id = Column(Integer, ForeignKey("stores.id"), nullable=True)
-    sku_id = Column(Integer, ForeignKey("skus.id"), nullable=True)
-    created_at = Column(DateTime, default=datetime.datetime.utcnow)
-
-    seller = relationship("Seller", back_populates="assignments")
-
 
 class SellerMessage(Base):
     """The replenishment request generated for one seller on a submitted visit, kept exactly
     as generated, with when it was opened and the evidence that it was sent. seller_id is
-    null for SKUs that had no seller assigned (no evidence needed; flagged for admins)."""
+    null for SKUs whose distributor couldn't be determined (no evidence needed; flagged for admins)."""
     __tablename__ = "seller_messages"
 
     id = Column(Integer, primary_key=True, index=True)

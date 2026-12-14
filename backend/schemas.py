@@ -633,12 +633,5 @@ class SegmentSummary(BaseModel):
     in_progress_work_items: int
 
 
-class SellerIn(BaseModel):
-    name: str
-    phone: Optional[str] = None
-    distributor: Optional[str] = None
-    applies_to_all: bool = False  # default seller for every store and SKU
-
-
 class OpenedIn(BaseModel):
     channel: str  # whatsapp | sms | copy

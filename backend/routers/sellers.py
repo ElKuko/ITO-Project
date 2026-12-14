@@ -1,8 +1,8 @@
 """Sellers and seller communication.
 
 After a visit is submitted, the SKUs with "cajas para ordenar" > 0 are grouped by the
-seller responsible for them at that store, and one Spanish message is generated per
-seller. The merchandiser sends each message (WhatsApp, SMS or copy) and uploads a
+distributor that handles them (by product type: congelados/refrigerados → Ballester,
+secos → Méndez y Compañía), and one Spanish message is generated per distributor. The merchandiser sends each message (WhatsApp, SMS or copy) and uploads a
 screenshot as evidence; the visit is finalized once every seller has evidence.
 """
 
@@ -14,114 +14,50 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
-from ..auth import get_current_user, require_admin
+from ..auth import get_current_user
 from ..database import get_db
-from ..models import (
-    Seller, SellerAssignment, SellerMessage, StoreVisit, User, VisitPhoto, VisitSKUAction,
-)
-from ..schemas import OpenedIn, SellerIn
+from ..models import Seller, SellerMessage, StoreVisit, User, VisitPhoto, VisitSKUAction
+from ..schemas import OpenedIn
 from ..storage import storage
 from ..timeutil import to_pr
 
-router = APIRouter(prefix="/api/sellers", tags=["sellers"])
 visit_router = APIRouter(prefix="/api/visits", tags=["seller-communication"])
 
 MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
           "septiembre", "octubre", "noviembre", "diciembre")
 
 
-# ── Admin: sellers ────────────────────────────────────────────────────────
-
-def _seller_out(seller: Seller) -> dict:
-    return {
-        "id": seller.id,
-        "name": seller.name,
-        "phone": seller.phone,
-        "distributor": seller.distributor,
-        "applies_to_all": any(a.store_id is None and a.sku_id is None for a in seller.assignments),
-        "assignments": len(seller.assignments),
-    }
-
-
-def _set_applies_to_all(db: Session, seller: Seller, value: bool):
-    default = next((a for a in seller.assignments if a.store_id is None and a.sku_id is None), None)
-    if value and not default:
-        # Only one default for all stores and SKUs: it moves to this seller
-        db.query(SellerAssignment).filter(
-            SellerAssignment.store_id == None, SellerAssignment.sku_id == None
-        ).delete(synchronize_session=False)
-        seller.assignments.append(SellerAssignment())
-    elif not value and default:
-        seller.assignments.remove(default)
-
-
-@router.get("/")
-def list_sellers(db: Session = Depends(get_db), _=Depends(require_admin)):
-    sellers = db.query(Seller).filter(Seller.is_active == True).order_by(Seller.name).all()
-    return [_seller_out(s) for s in sellers]
-
-
-@router.post("/")
-def create_seller(req: SellerIn, db: Session = Depends(get_db), _=Depends(require_admin)):
-    if not req.name.strip():
-        raise HTTPException(status_code=400, detail="El nombre es requerido")
-    seller = Seller(name=req.name.strip(), phone=(req.phone or "").strip() or None,
-                    distributor=(req.distributor or "").strip() or None)
-    db.add(seller)
-    db.flush()
-    _set_applies_to_all(db, seller, req.applies_to_all)
-    db.commit()
-    db.refresh(seller)
-    return _seller_out(seller)
-
-
-@router.put("/{seller_id}")
-def update_seller(seller_id: int, req: SellerIn, db: Session = Depends(get_db), _=Depends(require_admin)):
-    seller = db.query(Seller).filter(Seller.id == seller_id, Seller.is_active == True).first()
-    if not seller:
-        raise HTTPException(status_code=404, detail="Vendedor no encontrado")
-    if not req.name.strip():
-        raise HTTPException(status_code=400, detail="El nombre es requerido")
-    seller.name, seller.phone = req.name.strip(), (req.phone or "").strip() or None
-    seller.distributor = (req.distributor or "").strip() or None
-    _set_applies_to_all(db, seller, req.applies_to_all)
-    db.commit()
-    db.refresh(seller)
-    return _seller_out(seller)
-
-
-@router.delete("/{seller_id}")
-def delete_seller(seller_id: int, db: Session = Depends(get_db), _=Depends(require_admin)):
-    """Deactivates the seller (past messages keep their name and phone) and drops their assignments."""
-    seller = db.query(Seller).filter(Seller.id == seller_id).first()
-    if not seller:
-        raise HTTPException(status_code=404, detail="Vendedor no encontrado")
-    seller.is_active = False
-    seller.assignments.clear()
-    db.commit()
-    return {"detail": "Vendedor eliminado"}
-
-
 # ── Message generation ───────────────────────────────────────────────────
 
-def _phone_digits(phone: str) -> str:
-    return "".join(ch for ch in (phone or "") if ch.isdigit())
+# Which distributor receives the replenishment request for a SKU, by product type.
+# Congelados and refrigerados → Ballester; secos → Méndez y Compañía.
+DISTRIBUTOR_BY_CATEGORY = {
+    "productos congelados": "Ballester",
+    "productos refrigerados": "Ballester",
+    "productos secos": "Méndez y Compañía",
+}
+DISTRIBUTOR_BY_SECTION = {  # fallback for SKUs without a category
+    "congelados": "Ballester",
+    "produce": "Ballester",
+    "provisiones": "Méndez y Compañía",
+}
 
 
-def _resolve_sellers(db: Session, store_id: int) -> dict:
-    """{(store_id|None, sku_id|None): Seller} for the assignments that can apply at this store."""
-    rows = db.query(SellerAssignment).join(Seller).filter(
-        Seller.is_active == True,
-        (SellerAssignment.store_id == store_id) | (SellerAssignment.store_id == None),
-    ).all()
-    return {(a.store_id, a.sku_id): a.seller for a in rows}
+def distributor_for(sku) -> str | None:
+    if sku is None:
+        return None
+    return DISTRIBUTOR_BY_CATEGORY.get((sku.category or "").strip().lower()) \
+        or DISTRIBUTOR_BY_SECTION.get(sku.section or "")
 
 
-def _seller_for(assignments: dict, store_id: int, sku_id: int):
-    for key in ((store_id, sku_id), (store_id, None), (None, sku_id), (None, None)):
-        if key in assignments:
-            return assignments[key]
-    return None
+def _distributor_record(db: Session, name: str) -> Seller:
+    """The Seller row standing for a distributor (created the first time it's needed)."""
+    seller = db.query(Seller).filter(Seller.name == name, Seller.is_active == True).first()
+    if not seller:
+        seller = Seller(name=name, distributor=name)
+        db.add(seller)
+        db.flush()
+    return seller
 
 
 def _message_text(visit: StoreVisit, merchandiser: str, items: list[dict], total: int) -> str:
@@ -157,10 +93,10 @@ def generate_seller_messages(db: Session, visit: StoreVisit) -> str:
         VisitSKUAction.cajas_faltaron > 0,
     ).order_by(VisitSKUAction.segment, VisitSKUAction.sku_name).all()
 
-    assignments = _resolve_sellers(db, visit.store_id)
-    groups = {}  # seller id (None = sin vendedor) -> (seller, items)
+    groups = {}  # seller id (None = sin distribuidor) -> (seller, items)
     for a in actions:  # one row per SKU per visit, so no duplicates across góndolas or sections
-        seller = _seller_for(assignments, visit.store_id, a.sku_id)
+        name = distributor_for(a.sku)
+        seller = _distributor_record(db, name) if name else None
         key = seller.id if seller else None
         groups.setdefault(key, (seller, []))[1].append({
             "sku_id": a.sku_id, "sku_code": a.sku_code, "sku_name": a.sku_name or (a.sku.name if a.sku else ""),
@@ -213,7 +149,6 @@ def _communication_out(db: Session, visit: StoreVisit) -> dict:
             "seller_id": m.seller_id,
             "seller_name": m.seller_name,
             "seller_phone": m.seller_phone,
-            "phone_digits": _phone_digits(m.seller_phone) if m.seller_phone else None,
             "distributor": m.distributor,
             "items": json.loads(m.items),
             "total_cajas": m.total_cajas,

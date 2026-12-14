@@ -4661,12 +4661,3 @@ button.skr-pair-photo { width: 100%; padding: 0; border: none; cursor: pointer; 
 .comm-detail-main { flex: 1; min-width: 0; }
 .comm-detail-row.is-unassigned { display: block; color: #A8400F; }
 .detalle-pending { color: #A8400F; font-weight: 700; }
-.seller-form { margin-bottom: 12px; }
-.seller-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
-.seller-form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: var(--text-secondary); }
-.seller-form-grid input { min-height: 40px; padding: 6px 10px; font-size: 15px; border: 1px solid var(--border); border-radius: 8px; }
-.seller-check { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 14px; font-weight: 600; }
-.seller-check input { width: 20px; height: 20px; }
-.seller-warning { margin-bottom: 12px; padding: 10px 12px; border-radius: 8px; background: #FFF4EC; color: #A8400F; font-size: 14px; font-weight: 600; }
-.seller-warning[hidden] { display: none; }
-#seller-cancel[hidden] { display: none; }

@@ -260,92 +260,94 @@ def test_no_se_compra_completes_without_photos_or_counts():
     assert r.status_code == 400
 
 
-def _complete_produce_visit(merch, store_id, counts):
-    """Start a visit at a store whose only section is produce and submit it with the given
-    {sku_id: (puestas, para_ordenar)} counts. Returns (visit id, complete response)."""
+def _complete_visit(merch, store_id, counts_by_segment):
+    """Start a visit at a store approved for exactly the given SKUs and submit it with
+    {segment: {sku_id: (puestas, para_ordenar)}}. Returns (visit id, complete response)."""
     db = SessionLocal()
     db.query(StoreSKUApproval).filter_by(store_id=store_id).delete()
-    for sku_id in counts:
-        db.add(StoreSKUApproval(store_id=store_id, sku_id=sku_id, quarter=_current_quarter()))
+    for counts in counts_by_segment.values():
+        for sku_id in counts:
+            db.add(StoreSKUApproval(store_id=store_id, sku_id=sku_id, quarter=_current_quarter()))
     db.commit()
     db.close()
     visit = client.post("/api/visits/start", json={"store_id": store_id}, headers=merch).json()["visit_id"]
-    pair = foto_antes(visit, merch, "produce", list(counts))
-    r = client.put(f"/api/visits/{visit}/sku-report", headers=merch, json={"segment": "produce", "items": [
-        {"sku_id": k, "cajas_puestas": p, "cajas_faltaron": f} for k, (p, f) in counts.items()]})
-    assert r.status_code == 200, r.text
-    foto_despues(visit, merch, pair["group_id"])
+    for segment, counts in counts_by_segment.items():
+        pair = foto_antes(visit, merch, segment, list(counts))
+        r = client.put(f"/api/visits/{visit}/sku-report", headers=merch, json={"segment": segment, "items": [
+            {"sku_id": k, "cajas_puestas": p, "cajas_faltaron": f} for k, (p, f) in counts.items()]})
+        assert r.status_code == 200, r.text
+        foto_despues(visit, merch, pair["group_id"])
     r = client.put(f"/api/visits/{visit}/complete", json={}, headers=merch)
     assert r.status_code == 200, r.text
     return visit, r.json()
 
 
 def test_seller_communication():
-    from backend.models import Seller, SellerAssignment
+    """Congelados and refrigerados go to Ballester, secos to Méndez y Compañía:
+    one message per distributor, only cajas para ordenar, evidence per distributor."""
     merch, admin = login("merch1", "merch123"), login("admin", "admin123")
     db = SessionLocal()
-    stores = db.query(Store).order_by(Store.id.desc()).offset(2).limit(3).all()
-    produce = [s.id for s in db.query(SKU).filter_by(section="produce", is_active=True).limit(4)]
-    db.close()
-
-    # Admin: sellers. Only one "applies to all" default at a time; merchandisers can't manage sellers.
-    assert client.post("/api/sellers/", json={"name": "X", "phone": "1", "applies_to_all": True}, headers=merch).status_code == 403
-    a = client.post("/api/sellers/", headers=admin,
-                    json={"name": "Vendedor A", "phone": "(787) 555-0101", "distributor": "Dist 1", "applies_to_all": True}).json()
-    b = client.post("/api/sellers/", headers=admin, json={"name": "Vendedor B", "phone": "787-555-0202"}).json()
-    assert a["applies_to_all"] and not b["applies_to_all"]
-    # B handles one SKU at one store (more specific than A's default)
-    db = SessionLocal()
-    db.add(SellerAssignment(seller_id=b["id"], store_id=stores[0].id, sku_id=produce[1]))
+    stores = [(st.id, st.name) for st in db.query(Store).order_by(Store.id.desc()).offset(2).limit(2)]
+    refrig = [s.id for s in db.query(SKU).filter_by(category="Productos Refrigerados", is_active=True).limit(2)]
+    secos = [s.id for s in db.query(SKU).filter_by(category="Productos Secos", is_active=True).limit(2)]
+    congel = db.query(SKU).filter_by(category="Productos Congelados", is_active=True).first().id
     # BHI IDs come from scripts/data/bhi_items.csv on startup, matched by UPC
     recaito = db.query(SKU).filter_by(barcode="850049005012").first()
     assert (recaito.bhi_vendor_id, recaito.bhi_item_id) == ("213358D", "358010")
-    p0_sku = db.query(SKU).get(produce[0])
-    p0_sku.barcode, p0_sku.bhi_vendor_id, p0_sku.bhi_item_id = "850049999999", "213358D", "999001"
+    r0 = db.query(SKU).get(refrig[0])
+    r0.barcode, r0.bhi_vendor_id, r0.bhi_item_id = "850049999999", "213358D", "999001"
     db.commit()
     db.close()
 
-    # Visit with replenishment needs split across two sellers
-    p0, p1, p2, p3 = produce
-    visit, done = _complete_produce_visit(merch, stores[0].id, {p0: (4, 5), p1: (2, 7), p2: (6, 0), p3: (1, 3)})
+    visit, done = _complete_visit(merch, stores[0][0], {
+        "produce": {refrig[0]: (4, 5), refrig[1]: (6, 0)},
+        "congelados": {congel: (1, 3)},
+        "provisiones": {secos[0]: (2, 7), secos[1]: (0, 0)},
+    })
     assert done["status"] == "submitted" and done["communication_status"] == "pending" and done["finalized_at"] is None
     comm = client.get(f"/api/visits/{visit}/communication", headers=merch).json()
     assert comm["required"] == 2 and comm["with_evidence"] == 0
-    by_seller = {m["seller_name"]: m for m in comm["messages"]}
-    assert [i["sku_id"] for i in by_seller["Vendedor A"]["items"]] == sorted([p0, p3], key=lambda i: next(
-        x["sku_name"] for x in by_seller["Vendedor A"]["items"] if x["sku_id"] == i))
-    assert by_seller["Vendedor A"]["total_cajas"] == 8 and by_seller["Vendedor B"]["total_cajas"] == 7
-    text = by_seller["Vendedor A"]["message_text"]
-    assert "Total: 8 cajas para ordenar" in text and stores[0].name in text and "no es una orden de compra" in text
-    assert ": 4 cajas" not in text  # cajas puestas never appear; p2 (0 para ordenar) is left out
+    by_name = {m["seller_name"]: m for m in comm["messages"]}
+    assert set(by_name) == {"Ballester", "Méndez y Compañía"}
+    ballester, mendez = by_name["Ballester"], by_name["Méndez y Compañía"]
+    assert sorted(i["sku_id"] for i in ballester["items"]) == sorted([refrig[0], congel])  # refrigerados + congelados
+    assert [i["sku_id"] for i in mendez["items"]] == [secos[0]]
+    assert ballester["total_cajas"] == 8 and mendez["total_cajas"] == 7
+    text = ballester["message_text"]
+    assert "Total: 8 cajas para ordenar" in text and stores[0][1] in text and "no es una orden de compra" in text
+    assert ": 4 cajas" not in text  # cajas puestas never appear; SKUs with 0 para ordenar are left out
     assert "UPC 850049999999 · BHI Item 999001 · Vendor 213358D" in text
-    assert by_seller["Vendedor A"]["phone_digits"] == "7875550101"
 
-    # Opening isn't evidence; each seller needs their own evidence before the visit is finalized
-    mid_a, mid_b = by_seller["Vendedor A"]["id"], by_seller["Vendedor B"]["id"]
-    assert client.post(f"/api/visits/{visit}/communication/{mid_a}/opened", json={"channel": "whatsapp"}, headers=merch).status_code == 200
+    # Opening isn't evidence; each distributor needs its own evidence before the visit is finalized
+    assert client.post(f"/api/visits/{visit}/communication/{ballester['id']}/opened", headers=merch,
+                       json={"channel": "whatsapp"}).status_code == 200
     up = lambda mid: client.post(f"/api/visits/{visit}/communication/{mid}/evidence", headers=merch,
                                  files={"file": ("captura.png", PNG, "image/png")})
-    after_a = up(mid_a).json()
-    assert after_a["status"] == "pending" and after_a["with_evidence"] == 1
-    after_b = up(mid_b).json()
-    assert after_b["status"] == "done" and after_b["finalized_at"]
-    pending = client.get("/api/visits/?communication=pending", headers=merch).json()
-    assert visit not in [v["id"] for v in pending]
+    after = up(ballester["id"]).json()
+    assert after["status"] == "pending" and after["with_evidence"] == 1
+    after = up(mendez["id"]).json()
+    assert after["status"] == "done" and after["finalized_at"]
+    assert visit not in [v["id"] for v in client.get("/api/visits/?communication=pending", headers=merch).json()]
 
     # Nothing to order: no messages, finalized right away
-    visit2, done2 = _complete_produce_visit(merch, stores[1].id, {p0: (3, 0), p1: (0, 0)})
+    visit2, done2 = _complete_visit(merch, stores[1][0], {"produce": {refrig[0]: (3, 0), refrig[1]: (0, 0)}})
     assert done2["communication_status"] == "none" and done2["finalized_at"]
     assert client.get(f"/api/visits/{visit2}/communication", headers=merch).json()["messages"] == []
 
-    # No seller assigned: SKUs are listed for admins, no evidence needed, visit finalizes
-    client.delete(f"/api/sellers/{a['id']}", headers=admin)
-    visit3, done3 = _complete_produce_visit(merch, stores[2].id, {p0: (1, 2)})
-    assert done3["communication_status"] == "none"
-    msgs = client.get(f"/api/visits/{visit3}/communication", headers=admin).json()["messages"]
-    assert len(msgs) == 1 and msgs[0]["seller_id"] is None and msgs[0]["total_cajas"] == 2
-    assert [s["name"] for s in client.get("/api/sellers/", headers=admin).json()] == ["Vendedor B"]
-    # The phone is optional: messages open WhatsApp/SMS without a recipient
-    c = client.post("/api/sellers/", headers=admin, json={"name": "Vendedor C", "applies_to_all": True})
-    assert c.status_code == 200 and c.json()["phone"] is None and c.json()["applies_to_all"]
-    assert client.post("/api/sellers/", headers=admin, json={"name": " "}).status_code == 400
+    # The seller admin endpoints are gone
+    assert client.get("/api/sellers/", headers=admin).status_code in (404, 405)
+
+
+def test_distributor_rule_falls_back_to_section():
+    from backend.routers.sellers import distributor_for
+
+    class Sku:
+        def __init__(self, category, section):
+            self.category, self.section = category, section
+
+    assert distributor_for(Sku("Productos Congelados", "congelados")) == "Ballester"
+    assert distributor_for(Sku("productos refrigerados ", "produce")) == "Ballester"
+    assert distributor_for(Sku("Productos Secos", "provisiones")) == "Méndez y Compañía"
+    assert distributor_for(Sku(None, "provisiones")) == "Méndez y Compañía"
+    assert distributor_for(Sku("Otra", "congelados")) == "Ballester"
+    assert distributor_for(Sku("Beverages", None)) is None

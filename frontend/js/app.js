@@ -1533,7 +1533,7 @@ async function loadVisitCommDetail(visitId) {
     const d = await apiGet(`/visits/${visitId}/communication`);
     const rows = d.messages.map(m => m.seller_id === null ? `
       <div class="comm-detail-row is-unassigned">
-        <b>⚠ Sin vendedor asignado</b> · ${m.total_cajas} cajas para ordenar
+        <b>⚠ Sin distribuidor asignado</b> · ${m.total_cajas} cajas para ordenar
         <ul class="comm-items">${m.items.map(i => `<li><span>${escapeHtml(i.sku_code || '')} – ${escapeHtml(i.sku_name)}</span><b>${i.cajas}</b></li>`).join('')}</ul>
       </div>` : `
       <div class="comm-detail-row">
@@ -1545,7 +1545,7 @@ async function loadVisitCommDetail(visitId) {
         ${m.evidence_url ? `<button type="button" class="gnd-photo" onclick="openPhotoViewer('${escapeHtml(m.evidence_url)}', 'Evidencia · ${escapeHtml(m.seller_name)}')"><img src="${escapeHtml(m.evidence_url)}" alt="Evidencia"><span>Evidencia</span></button>` : ''}
       </div>`).join('');
     el.innerHTML = `<div class="cajas-section">
-      <div class="cajas-section-head"><strong>Comunicación a vendedores</strong><span>${COMM_STATUS_LABELS[d.status] || '—'}</span></div>
+      <div class="cajas-section-head"><strong>Comunicación a distribuidores</strong><span>${COMM_STATUS_LABELS[d.status] || '—'}</span></div>
       ${rows || '<p class="meta">No hubo cajas para ordenar.</p>'}
     </div>`;
   } catch (err) {
@@ -2398,7 +2398,6 @@ function showAdminTab(tab) {
   else if (tab === 'stores') loadAdminStores();
   else if (tab === 'routes') loadAdminRoutes();
   else if (tab === 'reports') loadReports();
-  else if (tab === 'sellers') loadSellers();
 }
 
 // ── User Management ──────────────────────────────────────────────────────
@@ -7421,7 +7420,7 @@ function renderCommunication() {
     <div class="card comm-head">
       <div class="skr-gate-step">${done ? 'Visita finalizada' : 'Último paso · Avisar a vendedores'}</div>
       <h3 style="margin:4px 0;">${escapeHtml(d.store_name || '')}</h3>
-      <p class="meta" style="margin:0 0 8px;">Toque WhatsApp o SMS: se abre con el mensaje escrito y usted elige el contacto del vendedor. Luego suba una captura de pantalla como evidencia.</p>
+      <p class="meta" style="margin:0 0 8px;">Toque WhatsApp o SMS: se abre con el mensaje escrito y usted elige el contacto del vendedor de cada distribuidor. Luego suba una captura de pantalla como evidencia.</p>
       <div class="skr-gate-progress" role="progressbar" aria-valuemin="0" aria-valuemax="${d.required}" aria-valuenow="${d.with_evidence}"
         aria-label="Mensajes con evidencia"><span style="width:${d.required ? (d.with_evidence / d.required) * 100 : 100}%"></span></div>
       <div class="skr-gate-count"><b>${d.with_evidence} de ${d.required}</b> con evidencia</div>
@@ -7431,7 +7430,7 @@ function renderCommunication() {
         <div class="comm-seller-head">
           <div>
             <div class="comm-seller-name">${escapeHtml(m.seller_name)}</div>
-            <div class="meta">${escapeHtml([m.distributor, m.seller_phone].filter(Boolean).join(' · '))}</div>
+            ${m.seller_phone ? `<div class="meta">${escapeHtml(m.seller_phone)}</div>` : '<div class="meta">Distribuidor</div>'}
           </div>
           <span class="comm-badge ${m.evidence_url ? 'is-done' : ''}">${m.evidence_url ? '✓ Evidencia adjunta' : 'Pendiente'}</span>
         </div>
@@ -7453,11 +7452,11 @@ function renderCommunication() {
       </section>`).join('')}
     ${unassigned.map(m => `
       <section class="card comm-seller comm-unassigned">
-        <div class="comm-seller-head"><div class="comm-seller-name">Sin vendedor asignado</div>
+        <div class="comm-seller-head"><div class="comm-seller-name">Sin distribuidor asignado</div>
           <span class="comm-badge">Aviso al administrador</span></div>
         <div class="comm-summary">${m.items.length} SKU${m.items.length === 1 ? '' : 's'} · <b>${m.total_cajas} cajas para ordenar</b></div>
         ${itemsHtml(m)}
-        <p class="meta" style="margin:6px 0 0;">Estos SKUs no tienen vendedor. No necesita enviar mensaje; el administrador lo verá en la visita.</p>
+        <p class="meta" style="margin:6px 0 0;">No se pudo determinar el distribuidor de estos SKUs. No necesita enviar mensaje; el administrador lo verá en la visita.</p>
       </section>`).join('')}
     <div class="comm-foot">
       ${done
@@ -7522,85 +7521,4 @@ function pickCommEvidence(messageId) {
     }
   };
   input.click();
-}
-
-// ── Admin: sellers ──────────────────────────────────────────────────────
-
-let sellersCache = [];
-
-async function loadSellers() {
-  const body = document.getElementById('sellers-table');
-  body.innerHTML = '<tr><td colspan="5" class="meta">Cargando…</td></tr>';
-  try {
-    sellersCache = await apiGet('/sellers/');
-    body.innerHTML = sellersCache.length ? sellersCache.map(s => `
-      <tr>
-        <td>${escapeHtml(s.name)}</td>
-        <td>${escapeHtml(s.phone || '—')}</td>
-        <td>${escapeHtml(s.distributor || '—')}</td>
-        <td>${s.applies_to_all ? '<span class="badge badge-green">Todas las tiendas y SKUs</span>' : '<span class="meta">Sin asignación</span>'}</td>
-        <td style="white-space:nowrap;">
-          <button class="btn btn-outline btn-sm" onclick="editSeller(${s.id})">Editar</button>
-          <button class="btn btn-outline btn-sm" onclick="deleteSeller(${s.id})">Eliminar</button>
-        </td>
-      </tr>`).join('') : '<tr><td colspan="5" class="meta">No hay vendedores todavía.</td></tr>';
-    const warn = document.getElementById('seller-warning');
-    warn.hidden = sellersCache.some(s => s.applies_to_all);
-    warn.textContent = 'Ningún vendedor está asignado a todas las tiendas y SKUs: los SKUs para ordenar quedarán "Sin vendedor asignado".';
-  } catch (err) {
-    body.innerHTML = `<tr><td colspan="5" class="meta">Error: ${escapeHtml(err.message)}</td></tr>`;
-  }
-}
-
-function resetSellerForm() {
-  document.getElementById('seller-form').reset();
-  document.getElementById('seller-id').value = '';
-  document.getElementById('seller-form-title').textContent = 'Nuevo vendedor';
-  document.getElementById('seller-save').textContent = 'Agregar vendedor';
-  document.getElementById('seller-cancel').hidden = true;
-}
-
-function editSeller(id) {
-  const s = sellersCache.find(x => x.id === id);
-  document.getElementById('seller-id').value = s.id;
-  document.getElementById('seller-name').value = s.name;
-  document.getElementById('seller-phone').value = s.phone;
-  document.getElementById('seller-distributor').value = s.distributor || '';
-  document.getElementById('seller-all').checked = s.applies_to_all;
-  document.getElementById('seller-form-title').textContent = `Editar: ${s.name}`;
-  document.getElementById('seller-save').textContent = 'Guardar cambios';
-  document.getElementById('seller-cancel').hidden = false;
-  document.getElementById('seller-form').scrollIntoView({ behavior: 'smooth' });
-}
-
-async function saveSeller(event) {
-  event.preventDefault();
-  const id = document.getElementById('seller-id').value;
-  const body = {
-    name: document.getElementById('seller-name').value,
-    phone: document.getElementById('seller-phone').value,
-    distributor: document.getElementById('seller-distributor').value,
-    applies_to_all: document.getElementById('seller-all').checked,
-  };
-  try {
-    if (id) await apiPut(`/sellers/${id}`, body);
-    else await apiPost('/sellers/', body);
-    toast(id ? 'Vendedor actualizado' : 'Vendedor agregado');
-    resetSellerForm();
-    loadSellers();
-  } catch (err) {
-    toast('Error: ' + err.message, 4500);
-  }
-}
-
-async function deleteSeller(id) {
-  const s = sellersCache.find(x => x.id === id);
-  if (!confirm(`¿Eliminar a ${s.name}? Los mensajes ya enviados se conservan.`)) return;
-  try {
-    await apiDelete(`/sellers/${id}`);
-    toast('Vendedor eliminado');
-    loadSellers();
-  } catch (err) {
-    toast('Error: ' + err.message);
-  }
 }
