@@ -105,7 +105,8 @@ seed_if_empty()
 
 
 def fill_bhi_ids():
-    """Fill each SKU's BHI vendor/item IDs from scripts/data/bhi_items.csv, matching by UPC.
+    """Add the BHI products missing from the catalog, then fill each SKU's BHI vendor/item IDs
+    from scripts/data/bhi_items.csv, matching by UPC.
     Only fills SKUs that have neither ID yet, so admin edits are never overwritten. When the
     list has two BHI items for one UPC (two pack sizes), the first one listed is used."""
     import csv
@@ -118,6 +119,18 @@ def fill_bhi_ids():
             by_upc.setdefault(row["upc"].strip(), row)
     db = SessionLocal()
     try:
+        # BHI products that weren't in the catalog yet (scripts/data/bhi_new_skus.csv): create once, by UPC
+        new_path = os.path.join(os.path.dirname(path), "bhi_new_skus.csv")
+        if os.path.exists(new_path) and db.query(User).count():  # after the initial seed
+            existing = {"".join(ch for ch in (b or "") if ch.isdigit()) for (b,) in db.query(SKU.barcode)}
+            with open(new_path, encoding="utf-8") as f:
+                for row in csv.DictReader(f):
+                    upc = row["upc"].strip()
+                    if upc not in existing and upc in by_upc:
+                        db.add(SKU(name=row["name"].strip(), brand="Ito", category=row["category"].strip(),
+                                   section=row["section"].strip(), barcode=upc))
+                        print(f"SKU added from BHI list: {row['name'].strip()} ({upc})")
+            db.flush()
         filled = 0
         for sku in db.query(SKU).filter(SKU.bhi_vendor_id == None, SKU.bhi_item_id == None):
             row = by_upc.get("".join(ch for ch in (sku.barcode or "") if ch.isdigit()))
