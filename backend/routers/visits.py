@@ -20,12 +20,15 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 
 from ..database import get_db
-from ..models import StoreVisit, VisitSKUAction, VisitPhoto, PhotoSKULink, Store, SKU, StoreSKUApproval, User
+from ..models import (
+    StoreVisit, VisitSKUAction, VisitSKUCountEvent, VisitPhoto, PhotoSKULink, Store, SKU, StoreSKUApproval, User
+)
 from ..schemas import (
     StoreVisitOut, VisitPhotoOut, VisitStartRequest, VisitStartResponse,
-    VisitCompleteRequest, VisitConditionChecks, SKUOut, SkuReportSave
+    VisitCompleteRequest, VisitConditionChecks, SKUOut, SkuReportSave, VisitNotesUpdate, PhotoPairSkus
 )
 from ..auth import get_current_user
+from ..quarters import effective_quarter
 from ..cv.void_detector import analyze_shelf_image
 from ..storage import storage
 
@@ -163,7 +166,7 @@ async def upload_photo(
         raise HTTPException(status_code=403, detail="Access denied")
 
     # Validate photo type
-    valid_types = ("arrival_proof", "gondola_before", "gondola_after", "shelf_before", "shelf_after", "shelf", "work_item_before", "work_item_after", "sku_photo")
+    valid_types = ("arrival_proof", "gondola_before", "gondola_after", "shelf_before", "shelf_after", "shelf", "work_item_before", "work_item_after")  # SKU photos: use /photo-pairs
     if photo_type not in valid_types:
         raise HTTPException(status_code=400, detail=f"Invalid photo_type. Must be one of: {valid_types}")
     photo_segment = segment if segment and segment.strip() else None
@@ -179,7 +182,8 @@ async def upload_photo(
 
     # Parse captured_at if provided
     photo_captured_at = datetime.utcnow()
-    if captured_at:
+    # The arrival photo starts the "time in store" clock, so it uses server time, not the phone's
+    if captured_at and photo_type != "arrival_proof":
         try:
             photo_captured_at = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
         except ValueError:
@@ -278,6 +282,17 @@ def get_gondola_groups(
 
 
 # ── Per-SKU Box Report ───────────────────────────────────────────────────
+#
+# A SKU is "registered" in a visit once it has a VisitSKUAction row with both
+# counts entered (0 is a valid entry). A segment is complete when every SKU that
+# applies to it is registered. Every change to a count is appended to
+# VisitSKUCountEvent, so the full history is preserved.
+
+COUNT_FIELDS = ("cajas_puestas", "cajas_faltaron")
+
+# SKU photos: "sku_photo" is the before photo (named before after-photos existed)
+SKU_PHOTO_TYPES = {"sku_photo": "antes", "sku_photo_after": "despues"}
+
 
 def _get_own_visit(db: Session, visit_id: int, current_user: User) -> StoreVisit:
     visit = db.query(StoreVisit).filter(StoreVisit.id == visit_id).first()
@@ -306,12 +321,137 @@ def _report_actions(db: Session, visit_id: int, segment: str):
     )
 
 
-def _segment_photos(db: Session, visit_id: int, segment: str):
-    return db.query(VisitPhoto).filter(
+def _is_submitted(visit: StoreVisit) -> bool:
+    return visit.status in ("submitted", "reviewed")
+
+
+def _approved_skus(db: Session, store_id: int, segment: str) -> list[SKU]:
+    quarter = effective_quarter(db, store_id)
+    if quarter is None:
+        return []
+    return db.query(SKU).join(StoreSKUApproval).filter(
+        StoreSKUApproval.store_id == store_id,
+        StoreSKUApproval.quarter == quarter,
+        SKU.section == segment,
+        SKU.is_active == True,
+    ).order_by(SKU.name).all()
+
+
+def _segment_skus(db: Session, visit: StoreVisit, segment: str, actions: dict) -> list[dict]:
+    """The SKUs a segment report covers.
+
+    Draft visits: the store's currently approved SKUs. Submitted visits: exactly
+    the SKUs recorded at submission, with their names as they were then, so later
+    catalog changes don't alter history.
+    """
+    if _is_submitted(visit):
+        rows = sorted(actions.values(), key=lambda a: (a.sku_name or a.sku.name).lower())
+        return [
+            {
+                **SKUOut.model_validate(a.sku).model_dump(),
+                "name": a.sku_name or a.sku.name,
+                "barcode": a.sku_code if a.sku_code is not None else a.sku.barcode,
+            }
+            for a in rows
+        ]
+    return [SKUOut.model_validate(s).model_dump() for s in _approved_skus(db, visit.store_id, segment)]
+
+
+def _is_registered(action) -> bool:
+    return action is not None and action.cajas_puestas is not None and action.cajas_faltaron is not None
+
+
+def _segment_state(total: int, registered: int, complete: int, started: bool) -> str:
+    if total == 0:
+        return "no_aplica"
+    if complete == total:
+        return "completado"
+    return "en_progreso" if started else "pendiente"
+
+
+PAIR_QUICK_SECONDS = 60          # después this soon after antes gets flagged for review
+PHOTO_MAX_AGE_SECONDS = 5 * 60   # a "new" camera photo older than this gets flagged
+
+
+def _segment_pairs(db: Session, visit_id: int, segment: str) -> list[dict]:
+    """Before/after photo pairs (one gondola_group_id each), numbered in the order taken.
+    The pair's SKUs are the before-photo's SKUs."""
+    photos = db.query(VisitPhoto).options(joinedload(VisitPhoto.sku_links)).filter(
         VisitPhoto.visit_id == visit_id,
-        VisitPhoto.photo_type == "sku_photo",
         VisitPhoto.segment == segment,
-    )
+        VisitPhoto.photo_type.in_(SKU_PHOTO_TYPES),
+        VisitPhoto.gondola_group_id != None,
+    ).all()
+    groups = {}
+    for p in photos:
+        groups.setdefault(p.gondola_group_id, {})[SKU_PHOTO_TYPES[p.photo_type]] = p
+    pairs = [
+        {"group_id": gid, "antes": g["antes"], "despues": g.get("despues"),
+         "sku_ids": sorted(link.sku_id for link in g["antes"].sku_links)}
+        for gid, g in groups.items() if "antes" in g
+    ]
+    pairs.sort(key=lambda p: (p["antes"].captured_at, p["antes"].id))
+    for n, pair in enumerate(pairs, 1):
+        pair["number"] = n
+    return pairs
+
+
+def _pair_flags(pair: dict) -> list[str]:
+    flags = []
+    antes, despues = pair["antes"], pair["despues"]
+    if despues and (despues.captured_at - antes.captured_at).total_seconds() < PAIR_QUICK_SECONDS:
+        flags.append("despues_rapida")
+    for photo in (antes, despues):
+        if photo and photo.file_modified_at and \
+                (photo.captured_at - photo.file_modified_at).total_seconds() > PHOTO_MAX_AGE_SECONDS:
+            flags.append("foto_no_reciente")
+            break
+    return flags
+
+
+def _pair_out(pair: dict) -> dict:
+    def photo(p):
+        return {"id": p.id, "url": p.file_path, "captured_at": _iso(p.captured_at)} if p else None
+    seconds = (pair["despues"].captured_at - pair["antes"].captured_at).total_seconds() if pair["despues"] else None
+    return {
+        "group_id": pair["group_id"],
+        "number": pair["number"],
+        "sku_ids": pair["sku_ids"],
+        "antes": photo(pair["antes"]),
+        "despues": photo(pair["despues"]),
+        "minutes_between": round(seconds / 60, 1) if seconds is not None else None,
+        "flags": _pair_flags(pair),
+    }
+
+
+def _segment_summary(db: Session, visit: StoreVisit, segment: str) -> dict:
+    """A SKU is complete once its counts are entered and it belongs to a photo pair
+    that has both its foto antes and foto después."""
+    actions = {a.sku_id: a for a in _report_actions(db, visit.id, segment).all()}
+    sku_ids = [s["id"] for s in _segment_skus(db, visit, segment, actions)]
+    registered = [actions[i] for i in sku_ids if _is_registered(actions.get(i))]
+    pairs = _segment_pairs(db, visit.id, segment)
+    in_pair = {i for p in pairs for i in p["sku_ids"]} & set(sku_ids)
+    with_after = {i for p in pairs if p["despues"] for i in p["sku_ids"]} & set(sku_ids)
+    complete = [a for a in registered if a.sku_id in with_after]
+    return {
+        "segment": segment,
+        "status": _segment_state(len(sku_ids), len(registered), len(complete), bool(registered or pairs)),
+        "skus_total": len(sku_ids),
+        "skus_reported": len(registered),
+        "skus_with_before_photo": len(in_pair),
+        "skus_with_after_photo": len(with_after),
+        "skus_complete": len(complete),
+        "cajas_puestas": sum(a.cajas_puestas for a in registered),
+        "cajas_faltaron": sum(a.cajas_faltaron for a in registered),
+        "pairs": len(pairs),
+        "pairs_without_after": sum(1 for p in pairs if not p["despues"]),
+        "pairs_flagged": sum(1 for p in pairs if _pair_flags(p)),
+    }
+
+
+def _iso(dt):
+    return dt.isoformat() + "Z" if dt else None
 
 
 @router.get("/{visit_id}/sku-report")
@@ -321,34 +461,30 @@ def get_sku_report(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """The store's approved SKUs for a segment, with the box counts and photos reported so far."""
+    """The SKUs of a segment with the box counts entered so far (null = not entered)."""
     _check_segment(segment)
     visit = _get_own_visit(db, visit_id, current_user)
 
-    skus = db.query(SKU).join(StoreSKUApproval).filter(
-        StoreSKUApproval.store_id == visit.store_id,
-        StoreSKUApproval.quarter == _current_quarter(),
-        SKU.section == segment,
-        SKU.is_active == True,
-    ).order_by(SKU.name).all()
+    actions = {a.sku_id: a for a in _report_actions(db, visit_id, segment).options(joinedload(VisitSKUAction.sku)).all()}
+    skus = _segment_skus(db, visit, segment, actions)
 
-    counts = {a.sku_id: a for a in _report_actions(db, visit_id, segment).all()}
-    photos = _segment_photos(db, visit_id, segment).options(joinedload(VisitPhoto.sku_links)).all()
+    def counts(sku_id):
+        a = actions.get(sku_id)
+        if not _is_registered(a):
+            return {"cajas_puestas": None, "cajas_faltaron": None,
+                    "cajas_puestas_at": None, "cajas_faltaron_at": None}
+        return {
+            "cajas_puestas": a.cajas_puestas,
+            "cajas_faltaron": a.cajas_faltaron,
+            "cajas_puestas_at": _iso(a.cajas_puestas_at),
+            "cajas_faltaron_at": _iso(a.cajas_faltaron_at),
+        }
 
     return {
         "segment": segment,
-        "skus": [
-            {
-                **SKUOut.model_validate(s).model_dump(),
-                "cajas_puestas": (counts[s.id].cajas_puestas or 0) if s.id in counts else 0,
-                "cajas_faltaron": (counts[s.id].cajas_faltaron or 0) if s.id in counts else 0,
-            }
-            for s in skus
-        ],
-        "photos": [
-            {"id": p.id, "file_path": p.file_path, "sku_ids": [link.sku_id for link in p.sku_links]}
-            for p in photos
-        ],
+        "editable": not _is_submitted(visit) or current_user.role == "admin",
+        "skus": [{**s, **counts(s["id"])} for s in skus],
+        "pairs": [_pair_out(p) for p in _segment_pairs(db, visit_id, segment)],
     }
 
 
@@ -359,42 +495,75 @@ def save_sku_report(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Replace a segment's box counts and photo-to-SKU links with the given report."""
+    """Save a segment's box counts (photos are managed through the photo-pair endpoints).
+
+    Items with both counts entered are registered; items with neither are not. Counts are updated in place: a field's timestamp changes only when
+    its value changes, and every change is appended to the count history.
+    Submitted visits can only be changed by an admin.
+    """
     _check_segment(req.segment)
     visit = _get_own_visit(db, visit_id, current_user)
-    if visit.status == "submitted":
+    submitted = _is_submitted(visit)
+    if submitted and current_user.role != "admin":
         raise HTTPException(status_code=400, detail="La visita ya fue enviada")
 
-    sku_ids = {item.sku_id for item in req.items}
-    valid_sku_ids = {
-        s.id for s in db.query(SKU.id).filter(SKU.id.in_(sku_ids), SKU.section == req.segment).all()
-    } if sku_ids else set()
-    unknown = sku_ids - valid_sku_ids
+    items = {}
+    for item in req.items:
+        if (item.cajas_puestas is None) != (item.cajas_faltaron is None):
+            raise HTTPException(status_code=400, detail=f"SKU {item.sku_id}: ingrese ambas cantidades")
+        items[item.sku_id] = item
+
+    existing = {a.sku_id: a for a in _report_actions(db, visit_id, req.segment).all()}
+    allowed = {s["id"]: s for s in _segment_skus(db, visit, req.segment, existing)}
+    unknown = set(items) - set(allowed)
     if unknown:
-        raise HTTPException(status_code=400, detail=f"SKUs not in segment {req.segment}: {sorted(unknown)}")
+        raise HTTPException(
+            status_code=400,
+            detail=f"SKUs no aprobados para esta tienda en {req.segment}: {sorted(unknown)}",
+        )
 
-    _report_actions(db, visit_id, req.segment).delete(synchronize_session=False)
-    for item in req.items:
-        puestas = max(0, item.cajas_puestas)
-        faltaron = max(0, item.cajas_faltaron)
-        if puestas or faltaron:
-            db.add(VisitSKUAction(
-                visit_id=visit_id,
-                sku_id=item.sku_id,
-                segment=req.segment,
-                cajas_puestas=puestas,
-                cajas_faltaron=faltaron,
-            ))
+    now = datetime.utcnow()
 
-    segment_photo_ids = {p.id for p in _segment_photos(db, visit_id, req.segment).all()}
-    if segment_photo_ids:
-        db.query(PhotoSKULink).filter(PhotoSKULink.photo_id.in_(segment_photo_ids)).delete(synchronize_session=False)
-    for item in req.items:
-        for photo_id in set(item.photo_ids) & segment_photo_ids:
-            db.add(PhotoSKULink(photo_id=photo_id, sku_id=item.sku_id))
+    def log(sku_id, field, old, new):
+        db.add(VisitSKUCountEvent(
+            visit_id=visit.id, store_id=visit.store_id, segment=req.segment, sku_id=sku_id,
+            field=field, old_value=old, new_value=new, changed_by=current_user.id,
+            changed_at=now, after_submission=submitted,
+        ))
+
+    for sku_id, sku in allowed.items():
+        item = items.get(sku_id)
+        action = existing.get(sku_id)
+        registered = item is not None and item.cajas_puestas is not None
+
+        if not registered:
+            # Un-registering a SKU after submission would make the visit incomplete
+            if action is not None and not submitted:
+                for field in COUNT_FIELDS:
+                    if getattr(action, field) is not None:
+                        log(sku_id, field, getattr(action, field), None)
+                db.delete(action)
+            continue
+
+        if action is None:
+            action = VisitSKUAction(
+                visit_id=visit.id, store_id=visit.store_id, sku_id=sku_id, segment=req.segment,
+                sku_name=sku["name"], sku_code=sku.get("barcode"),
+            )
+            db.add(action)
+        changed = False
+        for field in COUNT_FIELDS:
+            old, new = getattr(action, field), getattr(item, field)
+            if old != new:
+                setattr(action, field, new)
+                setattr(action, f"{field}_at", now)
+                log(sku_id, field, old, new)
+                changed = True
+        if changed:
+            action.updated_at = now
 
     db.commit()
-    return {"detail": "Reporte guardado"}
+    return _segment_summary(db, visit, req.segment)
 
 
 @router.get("/{visit_id}/sku-report/summary")
@@ -403,19 +572,244 @@ def get_sku_report_summary(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Per-segment totals of the box report."""
+    """Per-segment completion status and totals of the box report."""
+    visit = _get_own_visit(db, visit_id, current_user)
+    return [_segment_summary(db, visit, segment) for segment in SEGMENTS]
+
+
+@router.get("/{visit_id}/sku-report/history")
+def get_sku_report_history(
+    visit_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Every change made to the visit's box counts, oldest first."""
     _get_own_visit(db, visit_id, current_user)
-    summary = []
-    for segment in SEGMENTS:
-        actions = _report_actions(db, visit_id, segment).all()
-        summary.append({
-            "segment": segment,
-            "skus_reported": len(actions),
-            "cajas_puestas": sum(a.cajas_puestas or 0 for a in actions),
-            "cajas_faltaron": sum(a.cajas_faltaron or 0 for a in actions),
-            "photos": _segment_photos(db, visit_id, segment).count(),
-        })
-    return summary
+    events = db.query(VisitSKUCountEvent).options(joinedload(VisitSKUCountEvent.user)).filter(
+        VisitSKUCountEvent.visit_id == visit_id
+    ).order_by(VisitSKUCountEvent.changed_at, VisitSKUCountEvent.id).all()
+    names = dict(db.query(SKU.id, SKU.name).filter(SKU.id.in_({e.sku_id for e in events})).all()) if events else {}
+    # Prefer the name recorded with the visit over the current catalog name
+    names.update({
+        a.sku_id: a.sku_name for a in db.query(VisitSKUAction).filter(
+            VisitSKUAction.visit_id == visit_id, VisitSKUAction.sku_name != None
+        )
+    })
+    return [
+        {
+            "segment": e.segment,
+            "sku_id": e.sku_id,
+            "sku_name": names.get(e.sku_id),
+            "field": e.field,
+            "old_value": e.old_value,
+            "new_value": e.new_value,
+            "changed_by": e.user.full_name if e.user else None,
+            "changed_at": _iso(e.changed_at),
+            "after_submission": e.after_submission,
+        }
+        for e in events
+    ]
+
+
+# ── Before/after photo pairs ─────────────────────────────────────────────
+#
+# Foto antes starts a pair and chooses its SKUs; foto después completes it and always
+# covers exactly the same SKUs. Each SKU belongs to at most one pair per visit.
+
+
+def _editable_visit_for_photos(db: Session, visit_id: int, current_user: User) -> StoreVisit:
+    visit = _get_own_visit(db, visit_id, current_user)
+    if _is_submitted(visit):
+        raise HTTPException(status_code=400, detail="La visita ya fue enviada")
+    return visit
+
+
+def _find_pair(db: Session, visit_id: int, group_id: str) -> tuple[str, dict]:
+    segment = db.query(VisitPhoto.segment).filter(
+        VisitPhoto.visit_id == visit_id, VisitPhoto.gondola_group_id == group_id,
+        VisitPhoto.photo_type.in_(SKU_PHOTO_TYPES),
+    ).limit(1).scalar()
+    pair = next((p for p in _segment_pairs(db, visit_id, segment) if p["group_id"] == group_id), None) if segment else None
+    if not pair:
+        raise HTTPException(status_code=404, detail="Par de fotos no encontrado")
+    return segment, pair
+
+
+def _check_pair_skus(db: Session, visit: StoreVisit, segment: str, sku_ids: list[int], group_id: str = None):
+    if not sku_ids:
+        raise HTTPException(status_code=400, detail="Seleccione al menos un SKU")
+    actions = {a.sku_id: a for a in _report_actions(db, visit.id, segment).all()}
+    allowed = {s["id"] for s in _segment_skus(db, visit, segment, actions)}
+    unknown = set(sku_ids) - allowed
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"SKUs no aprobados para esta sección: {sorted(unknown)}")
+    for pair in _segment_pairs(db, visit.id, segment):
+        taken = set(sku_ids) & set(pair["sku_ids"])
+        if pair["group_id"] != group_id and taken:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{len(taken)} SKU(s) ya están en la Góndola {pair['number']}. Cada SKU va en una sola góndola.",
+            )
+
+
+def _parse_sku_ids(raw: str) -> list[int]:
+    try:
+        return sorted({int(x) for x in (raw or "").split(",") if x.strip()})
+    except ValueError:
+        raise HTTPException(status_code=400, detail="sku_ids inválidos")
+
+
+def _parse_float(raw):
+    try:
+        return float(raw) if raw not in (None, "") else None
+    except ValueError:
+        return None
+
+
+async def _store_pair_photo(db, visit, segment, group_id, photo_type, file, lat, lng, acc, file_modified_at):
+    ext = os.path.splitext(file.filename or "photo.jpg")[1] or ".jpg"
+    filename = f"{visit.id}_{photo_type}_{uuid.uuid4().hex}{ext}"
+    file_url = await storage.upload(await file.read(), filename, file.content_type or "image/jpeg")
+    modified = None
+    if file_modified_at:
+        try:
+            modified = datetime.utcfromtimestamp(int(file_modified_at) / 1000)
+        except (ValueError, OverflowError, OSError):
+            pass
+    photo = VisitPhoto(
+        visit_id=visit.id, photo_type=photo_type, file_path=file_url, segment=segment,
+        gondola_group_id=group_id,
+        captured_at=datetime.utcnow(),  # server time: the order of antes/después can't be faked
+        file_modified_at=modified,
+        latitude=_parse_float(lat), longitude=_parse_float(lng), gps_accuracy=_parse_float(acc),
+    )
+    db.add(photo)
+    db.flush()
+    return photo
+
+
+def _pair_response(db, visit_id, segment, group_id):
+    db.commit()
+    pair = next(p for p in _segment_pairs(db, visit_id, segment) if p["group_id"] == group_id)
+    return _pair_out(pair)
+
+
+@router.post("/{visit_id}/photo-pairs")
+async def create_photo_pair(
+    visit_id: int,
+    file: UploadFile = File(...),
+    segment: str = Form(...),
+    sku_ids: str = Form(...),
+    latitude: str = Form(default=None),
+    longitude: str = Form(default=None),
+    gps_accuracy: str = Form(default=None),
+    file_modified_at: str = Form(default=None),  # File.lastModified, ms since epoch
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Take a foto antes: starts a new pair covering the given SKUs."""
+    _check_segment(segment)
+    visit = _editable_visit_for_photos(db, visit_id, current_user)
+    ids = _parse_sku_ids(sku_ids)
+    _check_pair_skus(db, visit, segment, ids)
+    group_id = str(uuid.uuid4())
+    photo = await _store_pair_photo(db, visit, segment, group_id, "sku_photo", file,
+                                    latitude, longitude, gps_accuracy, file_modified_at)
+    for sku_id in ids:
+        db.add(PhotoSKULink(photo_id=photo.id, sku_id=sku_id))
+    return _pair_response(db, visit_id, segment, group_id)
+
+
+@router.post("/{visit_id}/photo-pairs/{group_id}/{kind}")
+async def upload_pair_photo(
+    visit_id: int,
+    group_id: str,
+    kind: str,
+    file: UploadFile = File(...),
+    latitude: str = Form(default=None),
+    longitude: str = Form(default=None),
+    gps_accuracy: str = Form(default=None),
+    file_modified_at: str = Form(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """kind=despues: take (or retake) the pair's foto después; it covers the pair's SKUs.
+    kind=antes: retake the foto antes (only while there's no foto después)."""
+    if kind not in ("antes", "despues"):
+        raise HTTPException(status_code=400, detail="kind debe ser antes o despues")
+    visit = _editable_visit_for_photos(db, visit_id, current_user)
+    segment, pair = _find_pair(db, visit_id, group_id)
+    if kind == "antes" and pair["despues"]:
+        raise HTTPException(status_code=400, detail="Elimine la foto después antes de repetir la foto antes")
+
+    old = pair[kind]
+    photo_type = "sku_photo" if kind == "antes" else "sku_photo_after"
+    photo = await _store_pair_photo(db, visit, segment, group_id, photo_type, file,
+                                    latitude, longitude, gps_accuracy, file_modified_at)
+    for sku_id in pair["sku_ids"]:
+        db.add(PhotoSKULink(photo_id=photo.id, sku_id=sku_id))
+    if old is not None:
+        db.delete(old)
+    return _pair_response(db, visit_id, segment, group_id)
+
+
+@router.put("/{visit_id}/photo-pairs/{group_id}")
+def update_photo_pair_skus(
+    visit_id: int,
+    group_id: str,
+    req: PhotoPairSkus,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Change which SKUs a pair covers. Locked once the foto después is taken."""
+    visit = _editable_visit_for_photos(db, visit_id, current_user)
+    segment, pair = _find_pair(db, visit_id, group_id)
+    if pair["despues"]:
+        raise HTTPException(status_code=400, detail="La foto después ya fue tomada. Elimínela para cambiar los SKUs.")
+    ids = sorted(set(req.sku_ids))
+    _check_pair_skus(db, visit, segment, ids, group_id)
+    db.query(PhotoSKULink).filter(PhotoSKULink.photo_id == pair["antes"].id).delete(synchronize_session=False)
+    for sku_id in ids:
+        db.add(PhotoSKULink(photo_id=pair["antes"].id, sku_id=sku_id))
+    return _pair_response(db, visit_id, segment, group_id)
+
+
+@router.delete("/{visit_id}/photo-pairs/{group_id}")
+def delete_photo_pair(
+    visit_id: int,
+    group_id: str,
+    only: str = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Delete the whole pair, or with only=despues just its foto después."""
+    _editable_visit_for_photos(db, visit_id, current_user)
+    segment, pair = _find_pair(db, visit_id, group_id)
+    if only == "despues":
+        if pair["despues"]:
+            db.delete(pair["despues"])
+        return _pair_response(db, visit_id, segment, group_id)
+    for photo in (pair["antes"], pair["despues"]):
+        if photo is not None:
+            db.delete(photo)
+    db.commit()
+    return {"detail": "Par eliminado"}
+
+
+@router.put("/{visit_id}/notes")
+def update_visit_notes(
+    visit_id: int,
+    req: VisitNotesUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Edit the visit's comments. Merchandisers before submission, admins any time."""
+    visit = _get_own_visit(db, visit_id, current_user)
+    if _is_submitted(visit) and current_user.role != "admin":
+        raise HTTPException(status_code=400, detail="La visita ya fue enviada")
+    visit.notes = req.notes
+    db.commit()
+    return {"detail": "Observaciones guardadas"}
 
 
 # ── Condition Checks ─────────────────────────────────────────────────────
@@ -453,12 +847,34 @@ async def complete_visit(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Complete/submit the visit with all SKU actions and final data."""
-    visit = db.query(StoreVisit).filter(StoreVisit.id == visit_id).first()
-    if not visit:
-        raise HTTPException(status_code=404, detail="Visit not found")
-    if current_user.role == "merchandiser" and visit.user_id != current_user.id:
-        raise HTTPException(status_code=403, detail="Access denied")
+    """Complete/submit the visit with all SKU actions and final data.
+
+    Idempotent: submitting a visit that was already submitted (double tap, network
+    retry) returns it unchanged without creating records or notifications.
+    """
+    visit = _get_own_visit(db, visit_id, current_user)
+    if _is_submitted(visit):
+        return _visit_query(db).filter(StoreVisit.id == visit.id).first()
+
+    incomplete = [
+        s for s in (_segment_summary(db, visit, seg) for seg in SEGMENTS)
+        if s["status"] in ("pendiente", "en_progreso")
+    ]
+    if incomplete:
+        detail = "; ".join(
+            f"{s['segment'].capitalize()}: {s['skus_total'] - s['skus_complete']} SKU(s) sin completar"
+            for s in incomplete
+        )
+        raise HTTPException(status_code=400, detail=f"Faltan secciones por completar — {detail}")
+
+    # Claim the submission atomically so concurrent retries can't both submit
+    claimed = db.query(StoreVisit).filter(
+        StoreVisit.id == visit.id, StoreVisit.status == "in_progress"
+    ).update({StoreVisit.status: "submitted"}, synchronize_session=False)
+    if not claimed:
+        db.rollback()
+        return _visit_query(db).filter(StoreVisit.id == visit.id).first()
+    db.refresh(visit)
 
     # Update per-section conditions if provided (new format)
     if req.section_conditions:

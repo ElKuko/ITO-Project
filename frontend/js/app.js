@@ -293,10 +293,11 @@ async function loadVisitPage() {
   // Reset segment statuses
   ['produce', 'provisiones', 'congelados'].forEach(segment => {
     const statusEl = document.getElementById(`segment-status-${segment}`);
-    if (statusEl) statusEl.textContent = '0 fotos';
+    if (statusEl) statusEl.textContent = 'Pendiente';
     const card = statusEl?.closest('.segment-card');
-    if (card) card.classList.remove('has-items');
+    if (card) { card.dataset.status = 'pendiente'; card.hidden = false; }
   });
+  setSaveWarning(false);
 
   // Disable step 1 next button
   const btn1 = document.getElementById('btn-step1-next');
@@ -307,6 +308,7 @@ let selectedStoreId = null;
 
 function renderStoreList(stores) {
   const listEl = document.getElementById('store-list');
+  if (!listEl) return;  // the full store list was replaced by search + today's route
   if (stores.length === 0) {
     listEl.innerHTML = '<p class="meta" style="padding:16px;">No se encontraron tiendas</p>';
     return;
@@ -373,6 +375,13 @@ function selectStore(storeId, storeName) {
 function onStoreSearch(query) {
   const q = query.toLowerCase().trim();
   const dropdown = document.getElementById('search-dropdown');
+
+  // Editing the text after picking a store un-selects it: a visit needs a store chosen from the list
+  if (selectedStoreId && query !== visitState.storeName) {
+    selectedStoreId = null;
+    document.getElementById('btn-start-visit').disabled = true;
+    document.querySelectorAll('.route-stop-item').forEach(el => el.classList.remove('selected-for-visit'));
+  }
 
   if (!q) {
     hideSearchDropdown();
@@ -454,11 +463,6 @@ function showStep(stepNum) {
   if (stepNum === 2) updateSegmentStatuses();
   if (stepNum === 5) showVisitSummary();
 
-  // Show/hide "Completar Visita" button (visible only during segment work)
-  const completeBtn = document.getElementById('btn-complete-visit');
-  if (completeBtn) {
-    completeBtn.style.display = (stepNum === 3 || stepNum === 4) ? 'block' : 'none';
-  }
 }
 
 function nextStep() {
@@ -1135,63 +1139,131 @@ function confirmOrdenQty() {
 
 // ── Step 5: Summary & Submit ────────────────────────────────────────────
 
+const PR_TIME_ZONE = 'America/Puerto_Rico';
+
+function formatPrDate(date, opts = { dateStyle: 'medium' }) {
+  return new Date(date).toLocaleString('es-PR', { timeZone: PR_TIME_ZONE, ...opts });
+}
+
+// Renders the read-only per-section, per-SKU box report used by the final step and visit detail.
+function renderCajasSummary(reports, summaries) {
+  const segs = summaries.filter(s => s.status !== 'no_aplica');
+  const totP = segs.reduce((t, s) => t + s.cajas_puestas, 0);
+  const totF = segs.reduce((t, s) => t + s.cajas_faltaron, 0);
+  const sections = segs.map(s => {
+    const report = reports[s.segment];
+    const rows = report.skus.map(sku => {
+      const c = report.counts[sku.id];
+      const reg = isSkuRegistered(c);
+      return `<tr class="${reg ? '' : 'is-pending'}">
+        <td>${escapeHtml(sku.name)}</td>
+        <td class="num">${reg ? c.p : '—'}</td>
+        <td class="num ${reg && c.f > 0 ? 'skr-f' : ''}">${reg ? c.f : '—'}</td>
+      </tr>`;
+    }).join('');
+    return `
+      <div class="cajas-section">
+        <div class="cajas-section-head"><strong>${SEGMENT_LABELS_NEW[s.segment]}</strong><span>${s.skus_reported} de ${s.skus_total} SKUs</span></div>
+        <table class="cajas-table">
+          <thead><tr><th scope="col">SKU</th><th scope="col" class="num">Puestas</th><th scope="col" class="num">Faltaron</th></tr></thead>
+          <tbody>${rows}</tbody>
+          <tfoot><tr><th scope="row">Total ${SEGMENT_LABELS_NEW[s.segment]}</th><td class="num">${s.cajas_puestas}</td><td class="num">${s.cajas_faltaron}</td></tr></tfoot>
+        </table>
+      </div>`;
+  }).join('');
+  return `${sections || '<p class="meta">Esta tienda no tiene SKUs aprobados este trimestre.</p>'}
+    <div class="cajas-grand-total">
+      <span>Total de la visita</span>
+      <span><span class="skr-p">${totP} puestas</span> · <span class="skr-f">${totF} faltaron</span></span>
+    </div>`;
+}
+
+const PAIR_FLAG_LABELS = {
+  despues_rapida: 'Foto después tomada menos de 1 minuto después de la foto antes',
+  foto_no_reciente: 'Una foto no parece tomada en el momento (posible foto de galería)',
+};
+
+// Side-by-side before/after review of every góndola, with quality flags.
+function renderPairsReview(reports) {
+  const sections = Object.entries(reports).filter(([, r]) => r.pairs.length).map(([segment, report]) => {
+    const skuName = id => report.skus.find(s => s.id === id)?.name || `SKU ${id}`;
+    return `<div class="cajas-section">
+      <div class="cajas-section-head"><strong>Góndolas · ${SEGMENT_LABELS_NEW[segment]}</strong><span>${report.pairs.length}</span></div>
+      ${report.pairs.map(p => `
+        <div class="skr-pair ${p.flags.length ? 'is-flagged' : ''}">
+          <div class="skr-pair-head"><strong>Góndola ${p.number}</strong>
+            <span>${p.minutes_between !== null ? `${p.minutes_between} min entre fotos` : 'Sin foto después'}</span></div>
+          <div class="skr-pair-photos">
+            <button type="button" class="skr-pair-photo" onclick="openPhotoViewer('${escapeHtml(p.antes.url)}', this.querySelector('span').textContent)"><img src="${escapeHtml(p.antes.url)}" alt="Antes"><span>Antes · ${formatPrDate(p.antes.captured_at, { timeStyle: 'short' })}</span></button>
+            ${p.despues
+              ? `<button type="button" class="skr-pair-photo" onclick="openPhotoViewer('${escapeHtml(p.despues.url)}', this.querySelector('span').textContent)"><img src="${escapeHtml(p.despues.url)}" alt="Después"><span>Después · ${formatPrDate(p.despues.captured_at, { timeStyle: 'short' })}</span></button>`
+              : '<div class="skr-pair-photo is-empty"><span>Después</span></div>'}
+          </div>
+          <div class="skr-pair-skus">${p.sku_ids.map(id => escapeHtml(skuName(id))).join(' · ')}</div>
+          ${p.flags.map(f => `<div class="skr-pair-flag">⚠ ${PAIR_FLAG_LABELS[f] || f}</div>`).join('')}
+        </div>`).join('')}
+    </div>`;
+  }).join('');
+  return sections;
+}
+
+async function loadCajasReports(visitId, summaries) {
+  const reports = {};
+  await Promise.all(summaries.filter(s => s.status !== 'no_aplica').map(async s => {
+    reports[s.segment] = await loadSkuReport(s.segment, visitId);
+  }));
+  return reports;
+}
+
 async function showVisitSummary() {
   const summaryEl = document.getElementById('visit-summary');
   summaryEl.innerHTML = '<p class="meta">Cargando resumen…</p>';
 
-  let summaries;
+  let summaries, reports;
   try {
     summaries = await getSkuReportSummary();
+    reports = await loadCajasReports(visitState.visitId, summaries);
   } catch (err) {
-    summaryEl.innerHTML = '<p class="meta">Error cargando resumen</p>';
+    summaryEl.innerHTML = '<p class="meta">Error cargando resumen. Revise su conexión y vuelva a intentar.</p>';
     return;
   }
 
-  const totals = summaries.reduce((t, s) => ({
-    skus: t.skus + s.skus_reported,
-    p: t.p + s.cajas_puestas,
-    f: t.f + s.cajas_faltaron,
-    photos: t.photos + s.photos,
-  }), { skus: 0, p: 0, f: 0, photos: 0 });
-
-  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-  const stats = t => `${plural(t.skus, 'SKU')} · <span class="skr-p">${t.p} puestas</span> · <span class="skr-f">${t.f} faltaron</span> · ${plural(t.photos, 'foto')}`;
-  const rows = summaries.map(s => `
-    <div class="skr-summary-row">
-      <strong>${SEGMENT_LABELS_NEW[s.segment]}</strong>
-      <span>${stats({ skus: s.skus_reported, p: s.cajas_puestas, f: s.cajas_faltaron, photos: s.photos })}</span>
-    </div>`).join('');
-
   summaryEl.innerHTML = `
     <div class="summary-item"><span>Tienda:</span><span>${escapeHtml(visitState.storeName)}</span></div>
+    <div class="summary-item"><span>Fecha:</span><span>${formatPrDate(new Date())}</span></div>
+    ${getUserName() ? `<div class="summary-item"><span>Mercaderista:</span><span>${escapeHtml(getUserName())}</span></div>` : ''}
     <div class="summary-item"><span>Foto de llegada:</span><span>${visitState.photos.arrival ? '✓' : '—'}</span></div>
     <div class="summary-divider"></div>
-    ${rows}
-    <div class="summary-divider"></div>
-    <div class="skr-summary-row"><strong>Total</strong><strong>${stats(totals)}</strong></div>
+    ${renderCajasSummary(reports, summaries)}
   `;
 }
 
+let submittingVisit = false;
+
 async function submitVisit() {
+  if (submittingVisit) return;  // the server also ignores repeat submissions
+  submittingVisit = true;
   const btn = document.getElementById('btn-submit-visit');
   btn.disabled = true;
   btn.innerHTML = '<span class="spinner"></span> Enviando...';
 
   try {
     await saveSkuReports();
-    await apiPut(`/visits/${visitState.visitId}/complete`, {
+    const visit = await apiPut(`/visits/${visitState.visitId}/complete`, {
       notes: document.getElementById('visit-notes').value,
     });
 
-    toast('¡Visita completada!');
+    const when = visit.end_time ? formatPrDate(visit.end_time + 'Z', { dateStyle: 'medium', timeStyle: 'short' }) : '';
+    toast(`¡Visita enviada! ${visitState.storeName || ''} ${when ? '· ' + when : ''}`);
     document.getElementById('visit-notes').value = '';
     clearSavedVisitProgress();
     loadVisitPage();
   } catch (err) {
     toast('Error: ' + err.message);
   } finally {
+    submittingVisit = false;
     btn.disabled = false;
-    btn.textContent = '✓ Completar visita';
+    btn.textContent = 'Enviar Visita';
   }
 }
 
@@ -1245,7 +1317,7 @@ async function showVisitDetail(visitId, highlightGroupId = null, highlightPhotoT
 
     // Separate arrival photos from gondola photos
     const arrivalPhotos = (v.photos || []).filter(p => p.photo_type === 'arrival_proof');
-    const gondolaPhotos = (v.photos || []).filter(p => p.photo_type !== 'arrival_proof');
+    const gondolaPhotos = (v.photos || []).filter(p => !['arrival_proof', 'sku_photo', 'sku_photo_after'].includes(p.photo_type));
 
     // Group gondola photos by gondola_group_id
     const gondolaGroups = {};
@@ -1361,7 +1433,7 @@ async function showVisitDetail(visitId, highlightGroupId = null, highlightPhotoT
 
     const photosHtml = arrivalHtml + gondolaHtml;
 
-    const actionsHtml = (v.sku_actions || []).map(a => {
+    const actionsHtml = (v.sku_actions || []).filter(a => !a.segment).map(a => {
       const label = actionLabels[a.action_type] || a.action_type;
       const skuName = a.sku ? a.sku.name : `SKU #${a.sku_id}`;
       let badgeClass = 'yellow';
@@ -1386,12 +1458,13 @@ async function showVisitDetail(visitId, highlightGroupId = null, highlightPhotoT
           <div><strong>Presentable:</strong> ${v.product_presentable ? 'Sí' : 'No'}</div>
           ${v.condition_notes ? `<div class="meta">${v.condition_notes}</div>` : ''}
         </div>
-        <div style="margin-top:12px;"><strong>SKUs:</strong></div>
-        ${actionsHtml || '<div class="meta">Sin acciones</div>'}
+        <div id="visit-cajas-detail" style="margin-top:12px;"><p class="meta">Cargando conteos…</p></div>
+        ${actionsHtml ? `<div style="margin-top:12px;"><strong>SKUs (formato anterior):</strong></div>${actionsHtml}` : ''}
         ${photosHtml}
       </div>
     `;
     detailContainer.style.display = 'block';
+    loadVisitCajasDetail(v);
 
     // Scroll to highlighted group if navigating from chat
     if (highlightGroupId) {
@@ -1407,11 +1480,118 @@ async function showVisitDetail(visitId, highlightGroupId = null, highlightPhotoT
   }
 }
 
+// ── Visit detail: box counts (read-only, or editable by admins) ─────────
+
+let cajasEdit = null;
+
+async function loadVisitCajasDetail(v) {
+  const el = document.getElementById('visit-cajas-detail');
+  if (!el) return;
+  try {
+    const summaries = await apiGet(`/visits/${v.id}/sku-report/summary`);
+    const reports = await loadCajasReports(v.id, summaries);
+    const isAdmin = getUserRole() === 'admin';
+    const submitted = v.status === 'submitted' || v.status === 'reviewed';
+    cajasEdit = { visit: v, summaries, reports };
+
+    const notes = v.notes ? escapeHtml(v.notes) : '<span class="meta">Sin observaciones</span>';
+    el.innerHTML = `
+      <div class="summary-item"><span>Estado:</span><span>${submitted ? 'Enviada' : 'En progreso'}${v.end_time ? ' · ' + formatPrDate(v.end_time + 'Z', { dateStyle: 'medium', timeStyle: 'short' }) : ''}</span></div>
+      ${renderCajasSummary(reports, summaries)}
+      ${renderPairsReview(reports)}
+      <div style="margin-top:8px;"><strong>Observaciones de la visita</strong><div>${notes}</div></div>
+      <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap;">
+        ${isAdmin && submitted ? '<button class="btn btn-outline btn-sm" onclick="startCajasEdit()">✏️ Editar conteos</button>' : ''}
+        <button class="btn btn-outline btn-sm" onclick="showCajasHistory(${v.id})">Historial de cambios</button>
+      </div>
+      <div id="visit-cajas-history"></div>`;
+  } catch (err) {
+    el.innerHTML = '<p class="meta">No se pudieron cargar los conteos.</p>';
+  }
+}
+
+function startCajasEdit() {
+  const { visit, summaries, reports } = cajasEdit;
+  const el = document.getElementById('visit-cajas-detail');
+  const sections = summaries.filter(s => s.status !== 'no_aplica').map(s => {
+    const report = reports[s.segment];
+    const rows = report.skus.map(sku => {
+      const c = report.counts[sku.id];
+      const input = (key, label) => `<input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4"
+        aria-label="${label} — ${escapeHtml(sku.name)}" data-segment="${s.segment}" data-sku="${sku.id}" data-key="${key}" value="${c[key] ?? ''}">`;
+      return `<tr><td>${escapeHtml(sku.name)}</td><td class="num">${input('p', 'Cajas puestas')}</td><td class="num">${input('f', 'Cajas que faltaron')}</td></tr>`;
+    }).join('');
+    return `<div class="cajas-section">
+      <div class="cajas-section-head"><strong>${SEGMENT_LABELS_NEW[s.segment]}</strong></div>
+      <table class="cajas-table"><thead><tr><th scope="col">SKU</th><th scope="col" class="num">Puestas</th><th scope="col" class="num">Faltaron</th></tr></thead><tbody>${rows}</tbody></table>
+    </div>`;
+  }).join('');
+  el.innerHTML = `
+    <p class="meta">Editando como administrador. Cada cambio queda registrado en el historial.</p>
+    ${sections}
+    <div class="form-group" style="margin-top:12px;">
+      <label for="cajas-edit-notes">Observaciones de la visita</label>
+      <textarea id="cajas-edit-notes" rows="3">${escapeHtml(visit.notes || '')}</textarea>
+    </div>
+    <div style="display:flex; gap:8px;">
+      <button class="btn btn-outline" onclick="loadVisitCajasDetail(cajasEdit.visit)">Cancelar</button>
+      <button class="btn btn-primary" style="flex:1;" onclick="saveCajasEdit(this)">Guardar cambios</button>
+    </div>`;
+}
+
+async function saveCajasEdit(btn) {
+  const { visit, reports } = cajasEdit;
+  const inputs = [...document.querySelectorAll('#visit-cajas-detail input[data-sku]')];
+  for (const input of inputs) {
+    if (!/^\d+$/.test(input.value.trim())) {
+      input.focus();
+      toast('Cada conteo debe ser un número entero (0 o más)');
+      return;
+    }
+    reports[input.dataset.segment].counts[input.dataset.sku][input.dataset.key] = parseInt(input.value, 10);
+  }
+  btn.disabled = true;
+  btn.textContent = 'Guardando…';
+  try {
+    for (const [segment, report] of Object.entries(reports)) {
+      await apiPut(`/visits/${visit.id}/sku-report`, { segment, items: skuReportItems(report) });
+    }
+    const notes = document.getElementById('cajas-edit-notes').value;
+    if (notes !== (visit.notes || '')) {
+      await apiPut(`/visits/${visit.id}/notes`, { notes });
+      visit.notes = notes;
+    }
+    toast('Cambios guardados');
+    loadVisitCajasDetail(visit);
+  } catch (err) {
+    toast('Error guardando: ' + err.message);
+    btn.disabled = false;
+    btn.textContent = 'Guardar cambios';
+  }
+}
+
+async function showCajasHistory(visitId) {
+  const el = document.getElementById('visit-cajas-history');
+  el.innerHTML = '<p class="meta">Cargando historial…</p>';
+  try {
+    const events = await apiGet(`/visits/${visitId}/sku-report/history`);
+    const fieldLabel = { cajas_puestas: 'Puestas', cajas_faltaron: 'Faltaron' };
+    const val = x => (x === null ? '—' : x);
+    el.innerHTML = events.length ? `<ul class="cajas-history">${events.map(e => `
+      <li>${formatPrDate(e.changed_at, { dateStyle: 'short', timeStyle: 'short' })} · ${escapeHtml(e.changed_by || '')}${e.after_submission ? ' (corrección)' : ''}<br>
+        ${escapeHtml(e.sku_name || 'SKU ' + e.sku_id)} — ${fieldLabel[e.field]}: ${val(e.old_value)} → ${val(e.new_value)}</li>`).join('')}</ul>`
+      : '<p class="meta">Sin cambios registrados.</p>';
+  } catch (err) {
+    el.innerHTML = '<p class="meta">No se pudo cargar el historial.</p>';
+  }
+}
+
 function createVisitDetailContainer() {
   const container = document.createElement('div');
   container.id = 'visit-detail-container';
   container.className = 'visit-detail-overlay';
-  document.getElementById('page-route-history').appendChild(container);
+  // On <body> (it's a fixed overlay) so it also opens from the dashboard
+  document.body.appendChild(container);
   return container;
 }
 
@@ -1421,6 +1601,12 @@ function closeVisitDetail() {
     container.style.display = 'none';
     container.innerHTML = '';
   }
+  // Admin corrections made in the detail show up right away
+  if (document.getElementById('page-dashboard')?.classList.contains('active')) refreshDashboard();
+}
+
+function openDashboardVisit(visitId) {
+  showVisitDetail(visitId);
 }
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -1912,8 +2098,11 @@ function getDateRange(range) {
   return { from: null, to: null };
 }
 
+let cajasDashboard = { rows: [], qs: '', expanded: null };
+
 async function refreshDashboard() {
   const region = document.getElementById('filter-region').value;
+  const section = document.getElementById('filter-section').value;
 
   let dateFrom, dateTo;
   if (dashboardDateFilter === 'custom') {
@@ -1925,57 +2114,111 @@ async function refreshDashboard() {
     dateTo = range.to;
   }
 
-  let params = [];
-  if (region) params.push(`region=${region}`);
-  if (dateFrom) params.push(`date_from=${dateFrom}`);
-  if (dateTo) params.push(`date_to=${dateTo}`);
-  const qs = params.length > 0 ? '?' + params.join('&') : '';
+  const params = new URLSearchParams();
+  if (region) params.set('region', region);
+  if (section) params.set('section', section);
+  if (dateFrom) params.set('date_from', dateFrom);
+  if (dateTo) params.set('date_to', dateTo);
+  const qs = params.toString();
 
+  const listEl = document.getElementById('cajas-store-list');
   try {
-    const [summary, byStore] = await Promise.all([
-      apiGet(`/dashboard/summary${qs}`),
-      apiGet(`/dashboard/by-store${qs}`),
-    ]);
-
-    document.getElementById('stat-visits').textContent = summary.total_visits;
-
-    // Only show coverage when a date filter is active
-    const coverageEl = document.getElementById('stat-coverage');
-    const coverageCard = coverageEl.closest('.stat-card');
-    if (dashboardDateFilter) {
-      coverageEl.textContent = `${(summary.coverage_rate * 100).toFixed(0)}%`;
-      coverageCard.style.display = '';
-    } else {
-      coverageCard.style.display = 'none';
-    }
-
-    // Action type stats
-    const gondolaLlena = document.getElementById('stat-gondola-llena');
-    const seRelleno = document.getElementById('stat-se-relleno');
-    const orden = document.getElementById('stat-orden');
-    const agotado = document.getElementById('stat-agotado');
-
-    if (gondolaLlena) gondolaLlena.textContent = summary.actions?.gondola_llena || 0;
-    if (seRelleno) seRelleno.textContent = summary.actions?.se_relleno || 0;
-    if (orden) orden.textContent = summary.actions?.orden || 0;
-    if (agotado) agotado.textContent = summary.actions?.agotado || 0;
-
-    // By-store table
-    const tableBody = document.getElementById('store-table-body');
-    tableBody.innerHTML = byStore.map(s => `
-      <tr>
-        <td>${s.store_name}</td>
-        <td>${s.region}</td>
-        <td>${s.visit_count}</td>
-        <td>${s.gondola_llena || 0}</td>
-        <td>${s.se_relleno || 0}</td>
-        <td>${s.orden || 0}</td>
-        <td>${s.agotado || 0}</td>
-      </tr>
-    `).join('');
-
+    const report = await apiGet(`/reports/cajas?group_by=store${qs ? '&' + qs : ''}`);
+    const t = report.totals;
+    document.getElementById('stat-visits').textContent = t.visits;
+    document.getElementById('stat-puestas').textContent = t.cajas_puestas.toLocaleString('es-PR');
+    document.getElementById('stat-faltaron').textContent = t.cajas_faltaron.toLocaleString('es-PR');
+    document.getElementById('stat-rate').textContent = formatRate(t.placement_completion_rate);
+    cajasDashboard = { rows: report.rows, qs, expanded: null };
+    renderCajasStores();
   } catch (err) {
-    toast('Error actualizando dashboard');
+    listEl.innerHTML = `<p class="meta">No se pudo cargar el dashboard: ${escapeHtml(err.message)}</p>`;
+  }
+}
+
+function formatRate(rate) {
+  return rate === null || rate === undefined ? '—' : `${Math.round(rate * 100)}%`;
+}
+
+// Stacked bar: puestas then faltaron, length relative to the largest opportunity in view.
+function cajasBar(p, f, max, label) {
+  if (!max || p + f === 0) return `<div class="cajas-bar is-empty" aria-hidden="true"></div>`;
+  const pct = v => `${(v / max) * 100}%`;
+  return `<div class="cajas-bar" role="img" aria-label="${escapeHtml(label)}: ${p} puestas, ${f} faltaron">
+    ${p ? `<span class="cajas-seg cajas-seg-p" style="width:${pct(p)}" title="${p} cajas puestas"></span>` : ''}
+    ${f ? `<span class="cajas-seg cajas-seg-f" style="width:${pct(f)}" title="${f} cajas que faltaron"></span>` : ''}
+  </div>`;
+}
+
+function sortCajasRows(rows, by) {
+  const sorted = [...rows];
+  const rate = r => (r.placement_completion_rate ?? 2);  // stores with no data go last
+  if (by === 'puestas') sorted.sort((a, b) => b.cajas_puestas - a.cajas_puestas);
+  else if (by === 'rate') sorted.sort((a, b) => rate(a) - rate(b));
+  else if (by === 'name') sorted.sort((a, b) => (a.label || '').localeCompare(b.label || '', 'es'));
+  else sorted.sort((a, b) => b.cajas_faltaron - a.cajas_faltaron || b.cajas_puestas - a.cajas_puestas);
+  return sorted;
+}
+
+function renderCajasStores() {
+  const listEl = document.getElementById('cajas-store-list');
+  const rows = sortCajasRows(cajasDashboard.rows, document.getElementById('cajas-sort').value);
+  if (!rows.length) {
+    listEl.innerHTML = '<p class="meta">No hay visitas enviadas con estos filtros.</p>';
+    return;
+  }
+  const max = Math.max(...rows.map(r => r.placement_opportunity));
+  listEl.innerHTML = rows.map(r => `
+    <div class="cajas-store ${cajasDashboard.expanded === r.key ? 'is-open' : ''}">
+      <button type="button" class="cajas-store-row" aria-expanded="${cajasDashboard.expanded === r.key}" onclick="toggleCajasStore(${r.key})">
+        <div class="cajas-store-name">
+          <strong>${escapeHtml(r.label || 'Tienda ' + r.key)}</strong>
+          <span>${escapeHtml(r.region || '')} · ${r.visits} visita${r.visits === 1 ? '' : 's'}${r.last_visit_at ? ' · última ' + formatPrDate(r.last_visit_at, { dateStyle: 'medium' }) : ''}</span>
+        </div>
+        <div class="cajas-store-nums">
+          <span><b>${r.cajas_puestas}</b> puestas</span>
+          <span><b>${r.cajas_faltaron}</b> faltaron</span>
+          <span class="cajas-rate">${formatRate(r.placement_completion_rate)}</span>
+        </div>
+        ${cajasBar(r.cajas_puestas, r.cajas_faltaron, max, r.label || '')}
+      </button>
+      <div class="cajas-store-detail" id="cajas-detail-${r.key}">${cajasDashboard.expanded === r.key ? '<p class="meta">Cargando SKUs…</p>' : ''}</div>
+    </div>`).join('');
+  if (cajasDashboard.expanded) loadCajasStoreDetail(cajasDashboard.expanded);
+}
+
+function toggleCajasStore(storeId) {
+  cajasDashboard.expanded = cajasDashboard.expanded === storeId ? null : storeId;
+  renderCajasStores();
+}
+
+async function loadCajasStoreDetail(storeId) {
+  const el = document.getElementById(`cajas-detail-${storeId}`);
+  try {
+    const qs = cajasDashboard.qs ? '&' + cajasDashboard.qs : '';
+    const [bySku, byVisit] = await Promise.all([
+      apiGet(`/reports/cajas?group_by=sku&store_id=${storeId}${qs}`),
+      apiGet(`/reports/cajas?group_by=visit&store_id=${storeId}${qs}`),
+    ]);
+    if (cajasDashboard.expanded !== storeId || !el.isConnected) return;
+    const skus = [...bySku.rows].sort((a, b) => b.cajas_faltaron - a.cajas_faltaron || b.cajas_puestas - a.cajas_puestas);
+    const visits = [...byVisit.rows].sort((a, b) => (b.last_visit_at || '').localeCompare(a.last_visit_at || ''));
+    el.innerHTML = `
+      <table class="cajas-table">
+        <thead><tr><th scope="col">SKU</th><th scope="col" class="num">Puestas</th><th scope="col" class="num">Faltaron</th><th scope="col" class="num">% col.</th></tr></thead>
+        <tbody>${skus.map(s => `<tr>
+          <td>${escapeHtml(s.label || 'SKU ' + s.key)}</td>
+          <td class="num">${s.cajas_puestas}</td>
+          <td class="num ${s.cajas_faltaron ? 'skr-f' : ''}">${s.cajas_faltaron}</td>
+          <td class="num">${formatRate(s.placement_completion_rate)}</td></tr>`).join('')}</tbody>
+      </table>
+      <div class="cajas-visits">
+        <strong>Visitas</strong>
+        ${visits.map(v => `<button type="button" class="cajas-visit-link" onclick="openDashboardVisit(${v.key})">
+          ${formatPrDate(v.last_visit_at, { dateStyle: 'medium', timeStyle: 'short' })} · ${v.cajas_puestas} puestas · ${v.cajas_faltaron} faltaron →</button>`).join('')}
+      </div>`;
+  } catch (err) {
+    if (el.isConnected) el.innerHTML = `<p class="meta">No se pudieron cargar los SKUs: ${escapeHtml(err.message)}</p>`;
   }
 }
 
@@ -2009,7 +2252,7 @@ async function loadStoreApprovals() {
   try {
     const [allSkus, approvals] = await Promise.all([
       apiGet('/skus/'),
-      apiGet(`/approvals/?store_id=${storeId}`),
+      apiGet(`/approvals/?store_id=${storeId}&effective=true`),
     ]);
 
     approvalsState.allSkus = allSkus;
@@ -2586,8 +2829,177 @@ async function loadReports() {
   if (!reportsData.filterOptions) {
     await loadReportFilterOptions();
   }
+  loadDetalleFilters().then(loadDetalleReport);
   // Load the approved SKUs report
   loadApprovedSkusReport();
+}
+
+// ── Report: Detalle de Visitas ──────────────────────────────────────────
+
+const DETALLE_SCREEN_LIMIT = 1500;  // rows drawn on screen; the download has all of them
+let detalleData = { records: [], stores: [], loadedFilters: false };
+
+function prParts(iso) {
+  if (!iso) return { date: '', time: '' };
+  const d = new Date(iso);
+  return {
+    date: d.toLocaleDateString('en-CA', { timeZone: PR_TIME_ZONE }),  // YYYY-MM-DD, sorts well in Excel
+    time: d.toLocaleTimeString('en-GB', { timeZone: PR_TIME_ZONE, hour: '2-digit', minute: '2-digit' }),
+  };
+}
+
+function formatMinutes(min) {
+  if (min === null || min === undefined) return '';
+  const total = Math.round(min);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+async function loadDetalleFilters() {
+  if (detalleData.loadedFilters) return;
+  const fromEl = document.getElementById('detalle-from');
+  const toEl = document.getElementById('detalle-to');
+  const today = new Date();
+  const monthAgo = new Date(today.getTime() - 30 * 86400000);
+  toEl.value = prParts(today.toISOString()).date;
+  fromEl.value = prParts(monthAgo.toISOString()).date;
+  try {
+    const [stores, regions, merchs] = await Promise.all([
+      apiGet('/stores/'), apiGet('/dashboard/regions'), apiGet('/users/?role=merchandiser'),
+    ]);
+    detalleData.stores = stores;
+    document.getElementById('detalle-store-list').innerHTML =
+      stores.map(s => `<option value="${escapeHtml(s.name)}"></option>`).join('');
+    document.getElementById('detalle-region').innerHTML = '<option value="">Todas</option>' +
+      regions.map(r => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('');
+    document.getElementById('detalle-merch').innerHTML = '<option value="">Todos</option>' +
+      merchs.map(m => `<option value="${m.id}">${escapeHtml(m.full_name)}</option>`).join('');
+    detalleData.loadedFilters = true;
+  } catch (err) {
+    console.error('Error loading report filters:', err);
+  }
+}
+
+function detalleQuery() {
+  const params = new URLSearchParams();
+  const val = id => document.getElementById(id).value.trim();
+  if (val('detalle-from')) params.set('date_from', val('detalle-from'));
+  if (val('detalle-to')) params.set('date_to', val('detalle-to'));
+  if (val('detalle-region')) params.set('region', val('detalle-region'));
+  if (val('detalle-merch')) params.set('merchandiser_id', val('detalle-merch'));
+  if (val('detalle-section')) params.set('section', val('detalle-section'));
+  const storeName = val('detalle-store');
+  if (storeName) {
+    const store = detalleData.stores.find(s => s.name.toLowerCase() === storeName.toLowerCase());
+    if (!store) return { error: `No se encontró la tienda "${storeName}". Elíjala de la lista.` };
+    params.set('store_id', store.id);
+  }
+  return { qs: params.toString() };
+}
+
+async function loadDetalleReport() {
+  const body = document.getElementById('detalle-body');
+  const summary = document.getElementById('detalle-summary');
+  const { qs, error } = detalleQuery();
+  if (error) { summary.textContent = error; return; }
+  body.innerHTML = '<tr><td colspan="6" class="meta">Cargando…</td></tr>';
+  try {
+    const records = await apiGet(`/reports/cajas/records?${qs}`);
+    detalleData.records = records;
+    renderDetalleReport(records);
+  } catch (err) {
+    body.innerHTML = `<tr><td colspan="6" class="meta">No se pudo cargar el reporte: ${escapeHtml(err.message)}</td></tr>`;
+    summary.textContent = '';
+  }
+}
+
+function renderDetalleReport(records) {
+  const body = document.getElementById('detalle-body');
+  const summary = document.getElementById('detalle-summary');
+  const visits = new Map();
+  for (const r of records) {
+    if (!visits.has(r.visit_id)) visits.set(r.visit_id, { first: r, rows: [], p: 0, f: 0 });
+    const v = visits.get(r.visit_id);
+    v.rows.push(r); v.p += r.cajas_puestas; v.f += r.cajas_faltaron;
+  }
+  const totP = records.reduce((t, r) => t + r.cajas_puestas, 0);
+  const totF = records.reduce((t, r) => t + r.cajas_faltaron, 0);
+  summary.innerHTML = `<span><b>${visits.size}</b> visitas</span><span><b>${records.length}</b> filas (SKU × visita)</span>
+    <span><b class="skr-p">${totP}</b> puestas</span><span><b class="skr-f">${totF}</b> faltaron</span>
+    ${records.length > DETALLE_SCREEN_LIMIT ? `<span class="detalle-note">Mostrando ${DETALLE_SCREEN_LIMIT} filas; la descarga incluye todas.</span>` : ''}`;
+  document.getElementById('detalle-download').disabled = records.length === 0;
+
+  if (!records.length) {
+    body.innerHTML = '<tr><td colspan="6" class="meta">No hay visitas enviadas con estos filtros.</td></tr>';
+    return;
+  }
+  let shown = 0;
+  const html = [];
+  for (const v of visits.values()) {
+    if (shown >= DETALLE_SCREEN_LIMIT) break;
+    const r = v.first;
+    const start = prParts(r.arrival_photo_at || r.visit_started_at);
+    const end = prParts(r.visit_submitted_at);
+    html.push(`<tr class="detalle-visit"><th colspan="6" scope="rowgroup">
+      <span class="detalle-visit-store">${escapeHtml(r.store_name || '')}</span>
+      <span>${start.date} · ${start.time}–${end.time}</span>
+      <span class="detalle-time">Tiempo total en tienda: <b>${r.minutes_in_store !== null ? formatMinutes(r.minutes_in_store) + ' h' : 'sin foto de tienda'}</b></span>
+      <span>${escapeHtml(r.merchandiser_name || '')}</span>
+      <span><b class="skr-p">${v.p}</b> puestas · <b class="skr-f">${v.f}</b> faltaron</span>
+      <button type="button" class="detalle-open" onclick="showVisitDetail(${r.visit_id})">Ver visita →</button>
+    </th></tr>`);
+    for (const row of v.rows) {
+      if (shown++ >= DETALLE_SCREEN_LIMIT) break;
+      html.push(`<tr>
+        <td>${escapeHtml(SEGMENT_LABELS_NEW[row.section_id] || row.section_id || '')}</td>
+        <td>${escapeHtml(row.sku_name || '')}${row.corrected_by_admin ? ' <span class="detalle-tag">corregido</span>' : ''}</td>
+        <td class="num">${row.cajas_puestas}</td>
+        <td class="num ${row.cajas_faltaron ? 'skr-f' : ''}">${row.cajas_faltaron}</td>
+        <td>${prParts(row.foto_antes_at).time || '—'}</td>
+        <td>${prParts(row.foto_despues_at).time || '—'}</td>
+      </tr>`);
+    }
+  }
+  body.innerHTML = html.join('');
+}
+
+function downloadDetalleCsv() {
+  const records = detalleData.records;
+  if (!records.length) { toast('No hay datos para descargar'); return; }
+  const columns = [
+    ['Fecha', r => prParts(r.arrival_photo_at || r.visit_started_at).date],
+    ['Hora llegada (foto tienda)', r => prParts(r.arrival_photo_at).time],
+    ['Hora envío', r => prParts(r.visit_submitted_at).time],
+    ['Tiempo total en tienda (h:mm)', r => formatMinutes(r.minutes_in_store)],
+    ['Minutos en tienda', r => r.minutes_in_store ?? ''],
+    ['ID visita', r => r.visit_id],
+    ['Tienda', r => r.store_name], ['Cadena', r => r.chain], ['Pueblo', r => r.pueblo], ['Región', r => r.region],
+    ['Mercaderista', r => r.merchandiser_name],
+    ['Sección', r => SEGMENT_LABELS_NEW[r.section_id] || r.section_id],
+    ['Código SKU', r => r.sku_code], ['SKU', r => r.sku_name],
+    ['Cajas puestas', r => r.cajas_puestas], ['Cajas que faltaron', r => r.cajas_faltaron],
+    ['Hora conteo puestas', r => prParts(r.cajas_puestas_at).time],
+    ['Hora conteo faltaron', r => prParts(r.cajas_faltaron_at).time],
+    ['Hora foto antes', r => prParts(r.foto_antes_at).time],
+    ['Hora foto después', r => prParts(r.foto_despues_at).time],
+    ['Corregido por admin', r => (r.corrected_by_admin ? 'Sí' : 'No')],
+    ['Observaciones de la visita', r => r.visit_notes],
+  ];
+  const cell = v => {
+    const s = v === null || v === undefined ? '' : String(v);
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const lines = [columns.map(c => cell(c[0])).join(',')]
+    .concat(records.map(r => columns.map(c => cell(c[1](r))).join(',')));
+  const from = document.getElementById('detalle-from').value || 'inicio';
+  const to = document.getElementById('detalle-to').value || 'hoy';
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = `detalle_visitas_${from}_a_${to}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
 async function loadReportFilterOptions() {
@@ -4789,29 +5201,57 @@ function resetWorkflowState() {
   resetSkuReport();
 }
 
+const SEGMENT_STATUS_LABELS = {
+  pendiente: 'Pendiente',
+  en_progreso: 'En progreso',
+  completado: '✓ Completado',
+};
+
+// Sections whose store has no approved SKUs ("no_aplica") are hidden and don't block submission.
+function segmentsReady(summaries) {
+  const applicable = summaries.filter(s => s.status !== 'no_aplica');
+  return applicable.every(s => s.status === 'completado');
+}
+
 async function updateSegmentStatuses() {
   if (!visitState.visitId) return;
+  const submitBtn = document.getElementById('btn-go-submit');
+  const hint = document.getElementById('segment-submit-hint');
 
   try {
     const summaries = await getSkuReportSummary();
     for (const summary of summaries) {
-      const statusEl = document.getElementById(`segment-status-${summary.segment}`);
-      if (statusEl) {
-        const reported = summary.skus_reported > 0 || summary.photos > 0;
-        statusEl.textContent = reported
-          ? `${summary.skus_reported} SKUs · ${summary.photos} fotos`
-          : 'Sin reportar';
-        statusEl.closest('.segment-card')?.classList.toggle('has-items', reported);
-      }
+      const card = document.querySelector(`.segment-card[data-segment="${summary.segment}"]`);
+      const tab = document.querySelector(`.segment-tab[data-segment="${summary.segment}"]`);
+      const applicable = summary.status !== 'no_aplica';
+      if (card) card.hidden = !applicable;
+      if (tab) tab.hidden = !applicable;
+      if (!card || !applicable) continue;
+
+      card.dataset.status = summary.status;
+      const progress = summary.status === 'en_progreso' ? ` · ${summary.skus_complete} de ${summary.skus_total}` : '';
+      document.getElementById(`segment-status-${summary.segment}`).textContent =
+        SEGMENT_STATUS_LABELS[summary.status] + progress;
+      card.setAttribute('aria-label',
+        `${SEGMENT_LABELS_NEW[summary.segment]}: ${SEGMENT_STATUS_LABELS[summary.status].replace('✓ ', '')}${progress}`);
     }
+
+    const ready = segmentsReady(summaries);
+    const noneApply = summaries.every(s => s.status === 'no_aplica');
+    submitBtn.disabled = !ready;
+    hint.textContent = noneApply
+      ? 'Esta tienda no tiene SKUs aprobados este trimestre.'
+      : ready ? '' : 'Complete todas las secciones para enviar la visita.';
   } catch (err) {
     console.error('Error updating segment statuses:', err);
+    hint.textContent = 'No se pudo cargar el estado de las secciones. Revise su conexión.';
   }
 }
 
 async function enterSegment(segment) {
   workflowState.currentSegment = segment;
   skuReport.filter = 'all';
+  skuReport.filterIds = null;
   skuReport.query = '';
   document.getElementById('skr-search').hidden = true;
   document.getElementById('skr-search-input').value = '';
@@ -4868,7 +5308,7 @@ async function updateSegmentTabStatuses() {
     const summaries = await getSkuReportSummary();
     for (const summary of summaries) {
       if (!skuReport.bySegment[summary.segment]) {
-        setSegmentTabStatus(summary.segment, summary.skus_reported);
+        setSegmentTabStatus(summary.segment, summary.skus_complete);
       }
     }
   } catch (err) {
@@ -6028,6 +6468,13 @@ function exitWorkItem() {
 async function goToSubmit() {
   try {
     await saveSkuReports();
+    const summaries = await getSkuReportSummary();
+    if (!segmentsReady(summaries)) {
+      toast('Complete todas las secciones antes de enviar la visita');
+      workflowState.currentSegment = null;
+      showStep(2);
+      return;
+    }
   } catch (err) {
     toast('Error guardando el reporte: ' + err.message);
     return;
@@ -6066,22 +6513,46 @@ function getSkuReportSummary() {
   return apiGet(`/visits/${visitState.visitId}/sku-report/summary`);
 }
 
-async function loadSkuReport(segment) {
-  const data = await apiGet(`/visits/${visitState.visitId}/sku-report?segment=${segment}`);
+// counts[skuId] = { p, f }: both null until the SKU is registered (0 is a real entry).
+async function loadSkuReport(segment, visitId = visitState.visitId) {
+  const data = await apiGet(`/visits/${visitId}/sku-report?segment=${segment}`);
   return {
     skus: data.skus,
+    editable: data.editable,
     counts: Object.fromEntries(data.skus.map(s => [s.id, { p: s.cajas_puestas, f: s.cajas_faltaron }])),
-    photos: data.photos.map(p => ({ id: p.id, url: p.file_path, skuIds: p.sku_ids })),
+    pairs: data.pairs,
     dirty: false,
   };
+}
+
+function isSkuRegistered(c) {
+  return c.p !== null && c.f !== null;
+}
+
+// Before/after photo pairs ("góndolas"): foto antes picks the SKUs, foto después covers the same ones.
+function pairOfSku(report, skuId) {
+  return report.pairs.find(p => p.sku_ids.includes(skuId)) || null;
+}
+
+// What a SKU still needs before its section can be completed.
+function skuMissingSteps(report, skuId) {
+  const missing = [];
+  const pair = pairOfSku(report, skuId);
+  if (!isSkuRegistered(report.counts[skuId])) missing.push('conteo');
+  if (!pair) missing.push('foto antes');
+  if (!pair?.despues) missing.push('foto después');
+  return missing;
+}
+
+function isSkuComplete(report, skuId) {
+  return skuMissingSteps(report, skuId).length === 0;
 }
 
 function skuReportItems(report) {
   return report.skus.map(sku => {
     const c = report.counts[sku.id];
-    const photoIds = report.photos.filter(p => p.skuIds.includes(sku.id)).map(p => p.id);
-    return { sku_id: sku.id, cajas_puestas: c.p, cajas_faltaron: c.f, photo_ids: photoIds };
-  }).filter(item => item.cajas_puestas || item.cajas_faltaron || item.photo_ids.length);
+    return { sku_id: sku.id, cajas_puestas: c.p, cajas_faltaron: c.f };
+  });
 }
 
 async function saveDirtySkuReports() {
@@ -6095,6 +6566,7 @@ async function saveDirtySkuReports() {
       throw err;
     }
   }
+  setSaveWarning(false);
 }
 
 // Saves run one after another so a debounced save never races an explicit one.
@@ -6104,20 +6576,76 @@ function saveSkuReports() {
   return skuReportSaving;
 }
 
-function markSkuReportDirty() {
-  currentSkuReport().dirty = true;
+function scheduleSkuReportSave(delay) {
   clearTimeout(skuReportSaveTimer);
   skuReportSaveTimer = setTimeout(() => {
-    saveSkuReports().catch(err => console.error('Error saving SKU report:', err));
-  }, 1200);
+    saveSkuReports().catch(err => {
+      console.error('Error saving SKU report:', err);
+      setSaveWarning(err);
+      // No connection or a server hiccup: keep the entries on the phone and retry.
+      // A rejected request (4xx) won't succeed by retrying, so wait for the next change.
+      if (!err.status || err.status >= 500) scheduleSkuReportSave(err.status ? 15000 : 5000);
+    });
+  }, delay);
 }
 
-async function guardarVisita(btn) {
+function markSkuReportDirty() {
+  currentSkuReport().dirty = true;
+  scheduleSkuReportSave(1200);
+}
+
+// err: false hides the banner; an Error shows why saving failed.
+function setSaveWarning(err) {
+  let el = document.getElementById('skr-save-warning');
+  if (!el && !err) return;
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'skr-save-warning';
+    el.className = 'skr-save-warning';
+    el.setAttribute('role', 'status');
+    document.body.appendChild(el);
+  }
+  if (err) {
+    el.textContent = !err.status
+      ? 'Sin conexión — sus conteos están en el teléfono y se guardarán al reconectar. Reintentando…'
+      : `No se pudo guardar: ${err.message}`;
+  }
+  el.hidden = !err;
+}
+
+async function completarSeccion(btn) {
+  const report = currentSkuReport();
+  if (!report) return;
+  const pendingSkus = report.skus.filter(s => !isSkuComplete(report, s.id));
+  const pending = pendingSkus.length;
+  if (pending > 0) {
+    const need = step => pendingSkus.filter(s => skuMissingSteps(report, s.id).includes(step)).length;
+    const parts = [
+      need('conteo') && `${need('conteo')} sin conteo`,
+      need('foto antes') && `${need('foto antes')} sin góndola (foto antes)`,
+      report.pairs.some(p => !p.despues) &&
+        `góndola ${report.pairs.filter(p => !p.despues).map(p => p.number).join(', ')} sin foto después`,
+    ].filter(Boolean).join(', ');
+    toast(`Faltan ${pending} SKU${pending === 1 ? '' : 's'} por completar: ${parts}.`, 4500);
+    setSkuFilter('pending');
+    document.getElementById('skr-list').scrollIntoView({ behavior: 'smooth' });
+    return;
+  }
   btn.disabled = true;
   btn.textContent = 'Guardando…';
-  await goToSubmit();
-  btn.disabled = false;
-  btn.textContent = 'Guardar visita';
+  try {
+    report.dirty = true;
+    await saveSkuReports();
+    toast(`${SEGMENT_LABELS_NEW[workflowState.currentSegment]} completado ✓`);
+    workflowState.currentSegment = null;
+    showStep(2);
+  } catch (err) {
+    setSaveWarning(err);
+    toast(err.status ? `No se pudo guardar: ${err.message}` : 'No se pudo guardar. Revise su conexión e intente de nuevo.');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Completar sección';
+  }
 }
 
 function renderSkuReportHeader() {
@@ -6143,35 +6671,47 @@ function renderSkuReport() {
   let totP = 0, totF = 0, nMissing = 0, nTouched = 0;
   report.skus.forEach(sku => {
     const c = report.counts[sku.id];
+    if (!isSkuRegistered(c)) return;
     totP += c.p;
     totF += c.f;
     if (c.f > 0) nMissing++;
-    if (c.p > 0 || c.f > 0) nTouched++;
+    nTouched++;
   });
+  const nComplete = report.skus.filter(s => isSkuComplete(report, s.id)).length;
+  const nPending = report.skus.length - nComplete;
 
   document.getElementById('skr-tot-p').textContent = totP;
   document.getElementById('skr-tot-f').textContent = totF;
   document.getElementById('skr-n-all').textContent = report.skus.length;
   document.getElementById('skr-n-missing').textContent = nMissing;
-  document.getElementById('skr-touched').textContent = `${nTouched} de ${report.skus.length} SKUs registrados`;
+  document.getElementById('skr-n-pending').textContent = nPending;
+  document.getElementById('skr-chip-pending').hidden = nPending === 0 && skuReport.filter !== 'pending';
+  document.getElementById('skr-touched').textContent = `${nComplete} de ${report.skus.length} SKUs completos`;
+  document.getElementById('btn-completar-seccion').classList.toggle('is-ready', nPending === 0);
   document.getElementById('skr-foot-p').textContent = `${totP} puestas`;
   document.getElementById('skr-foot-f').textContent = `${totF} faltaron`;
   document.getElementById('skr-chip-all').setAttribute('aria-pressed', String(skuReport.filter === 'all'));
   document.getElementById('skr-chip-missing').setAttribute('aria-pressed', String(skuReport.filter === 'missing'));
-  setSegmentTabStatus(workflowState.currentSegment, nTouched);
+  document.getElementById('skr-chip-pending').setAttribute('aria-pressed', String(skuReport.filter === 'pending'));
+  setSegmentTabStatus(workflowState.currentSegment, nComplete);
 
   const query = skuReport.query.trim().toLowerCase();
+  // The filtered list is fixed when the filter is chosen, so a card stays put while it's
+  // being edited (e.g. tapping + on an unregistered SKU doesn't make it vanish mid-tap).
   const visible = report.skus.filter(sku =>
-    (skuReport.filter === 'all' || report.counts[sku.id].f > 0) && skuMatchesQuery(sku, query)
-  );
+    (skuReport.filter === 'all' || skuReport.filterIds?.has(sku.id)) && skuMatchesQuery(sku, query));
 
+  renderPhotoPairs(report);
   const listEl = document.getElementById('skr-list');
   const focusKey = document.activeElement?.dataset?.focusKey;
 
   if (report.skus.length === 0) {
-    listEl.innerHTML = `<p class="skr-empty">Esta tienda no tiene SKUs aprobados en ${escapeHtml(SEGMENT_LABELS_NEW[workflowState.currentSegment])} este trimestre. Apruébelos en la pestaña SKUs.</p>`;
+    listEl.innerHTML = `<p class="skr-empty">Esta tienda no tiene SKUs aprobados en ${escapeHtml(SEGMENT_LABELS_NEW[workflowState.currentSegment])}. Apruébelos en la pestaña SKUs.</p>`;
   } else if (visible.length === 0) {
-    listEl.innerHTML = `<p class="skr-empty">${query ? 'Ningún SKU coincide con la búsqueda.' : 'Ningún SKU tiene cajas faltantes.'}</p>`;
+    const emptyMsg = query ? 'Ningún SKU coincide con la búsqueda.'
+      : skuReport.filter === 'pending' ? 'Todos los SKUs están completos.'
+      : 'Ningún SKU tiene cajas faltantes.';
+    listEl.innerHTML = `<p class="skr-empty">${emptyMsg}</p>`;
   } else {
     listEl.innerHTML = visible.map(sku => renderSkuCard(sku, report)).join('');
   }
@@ -6183,57 +6723,102 @@ function renderSkuCard(sku, report) {
   const c = report.counts[sku.id];
   const name = escapeHtml(sku.name);
   const pack = escapeHtml([sku.brand, sku.category].filter(Boolean).join(' · '));
-  const photos = report.photos.filter(p => p.skuIds.includes(sku.id));
-  const missing = c.f > 0;
+  const registered = isSkuRegistered(c);
+  const missing = registered && c.f > 0;
+  const todo = skuMissingSteps(report, sku.id);
 
+  // Unregistered SKUs show a grey 0 placeholder; tapping +/− or typing registers both counts.
   const stepper = (key, label, decLabel, incLabel) => `
     <div class="skr-stepper skr-stepper-${key}">
-      <div class="skr-stepper-label">${label}</div>
+      <label class="skr-stepper-label" for="skr-in-${sku.id}-${key}">${label}</label>
       <div class="skr-stepper-row">
-        <button class="skr-dec" data-focus-key="${sku.id}-${key}-dec" aria-label="${decLabel}" ${c[key] === 0 ? 'disabled' : ''} onclick="bumpSkuCount(${sku.id}, '${key}', -1)">${SKR_ICON_MINUS}</button>
-        <span class="skr-val" aria-live="polite">${c[key]}</span>
+        <button class="skr-dec" data-focus-key="${sku.id}-${key}-dec" aria-label="${decLabel}" ${!c[key] ? 'disabled' : ''} onclick="bumpSkuCount(${sku.id}, '${key}', -1)">${SKR_ICON_MINUS}</button>
+        <input class="skr-val" id="skr-in-${sku.id}-${key}" data-focus-key="${sku.id}-${key}-val" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4"
+          value="${registered ? c[key] : ''}" placeholder="0" onfocus="this.select()" onchange="setSkuCount(${sku.id}, '${key}', this)">
         <button class="skr-inc" data-focus-key="${sku.id}-${key}-inc" aria-label="${incLabel}" onclick="bumpSkuCount(${sku.id}, '${key}', 1)">${SKR_ICON_PLUS}</button>
       </div>
     </div>`;
 
-  const thumbs = photos.map(p => `
-    <button class="skr-thumb" aria-label="Ver foto${p.skuIds.length > 1 ? `, compartida con ${p.skuIds.length - 1} SKU más` : ''}" onclick="editSkuPhoto(${p.id})">
-      <img src="${escapeHtml(p.url)}" alt="">
-      ${p.skuIds.length > 1 ? `<span class="skr-thumb-shared">+${p.skuIds.length - 1}</span>` : ''}
-    </button>`).join('');
+  const status = registered
+    ? (todo.length ? '<div class="skr-badge skr-badge-todo">Faltan fotos</div>'
+      : missing ? '<div class="skr-badge">Faltante</div>' : '<div class="skr-badge skr-badge-ok">✓ Completo</div>')
+    : `<button class="skr-zero" data-focus-key="${sku.id}-zero" onclick="registerSkuZero(${sku.id})" aria-label="Registrar ${name} sin trabajo: 0 puestas y 0 faltaron">✓ 0 / 0</button>`;
 
+  const pair = pairOfSku(report, sku.id);
+  const photoRow = !pair
+    ? `<button class="skr-cam needs-photo" data-focus-key="${sku.id}-cam" onclick="startPhotoPair(${sku.id})">
+         ${SKR_ICON_CAMERA}<span>Foto antes</span></button>
+       <span class="skr-photo-state">Sin góndola</span>`
+    : !pair.despues
+      ? `<button class="skr-cam needs-photo" data-focus-key="${sku.id}-cam" onclick="takeFotoDespues('${pair.group_id}')">
+           ${SKR_ICON_CAMERA}<span>Foto después</span></button>
+         <button class="skr-photo-state is-link" onclick="scrollToPair('${pair.group_id}')">Góndola ${pair.number} · falta foto después</button>`
+      : `<button class="skr-photo-state is-done" onclick="scrollToPair('${pair.group_id}')">✓ Góndola ${pair.number} · antes y después</button>`;
   return `
-    <section class="skr-card ${missing ? 'is-missing' : ''}" aria-label="${name}">
+    <section class="skr-card ${missing ? 'is-missing' : ''} ${registered ? 'is-registered' : 'is-pending'} ${todo.length ? '' : 'is-complete'}" aria-label="${name}">
       <div class="skr-card-top">
         <div class="skr-card-id">
           <div class="skr-code">SKU ${escapeHtml(skuCode(sku))}</div>
           <div class="skr-name">${name}</div>
           ${pack ? `<div class="skr-pack">${pack}</div>` : ''}
+          ${todo.length ? `<div class="skr-pending-label">Falta: ${todo.join(', ')}</div>` : ''}
         </div>
-        ${missing ? '<div class="skr-badge">Faltante</div>' : ''}
+        ${status}
       </div>
       <div class="skr-steppers">
         ${stepper('p', 'Cajas puestas', 'Restar caja puesta', 'Sumar caja puesta')}
         ${stepper('f', 'Cajas que faltaron', 'Restar caja faltante', 'Sumar caja faltante')}
       </div>
-      <div class="skr-photos">
-        <button class="skr-cam ${photos.length ? 'has-photo' : ''}" data-focus-key="${sku.id}-cam" onclick="captureSkuPhoto(${sku.id})">
-          ${SKR_ICON_CAMERA}<span>${photos.length ? `${photos.length} foto${photos.length > 1 ? 's' : ''}` : 'Foto'}</span>
-        </button>
-        <div class="skr-thumbs">${thumbs}</div>
-      </div>
+      <div class="skr-photos">${photoRow}</div>
     </section>`;
+}
+
+function registerSkuCounts(counts) {
+  if (counts.p === null) counts.p = 0;
+  if (counts.f === null) counts.f = 0;
 }
 
 function bumpSkuCount(skuId, key, delta) {
   const counts = currentSkuReport().counts[skuId];
+  registerSkuCounts(counts);
   counts[key] = Math.max(0, counts[key] + delta);
   markSkuReportDirty();
   renderSkuReport();
 }
 
+function registerSkuZero(skuId) {
+  registerSkuCounts(currentSkuReport().counts[skuId]);
+  markSkuReportDirty();
+  renderSkuReport();
+}
+
+function setSkuCount(skuId, key, input) {
+  const counts = currentSkuReport().counts[skuId];
+  const raw = input.value.trim();
+  if (raw === '' && !isSkuRegistered(counts)) return;
+  if (!/^\d+$/.test(raw)) {
+    toast('Ingrese un número entero (0 o más)');
+    renderSkuReport();
+    return;
+  }
+  registerSkuCounts(counts);
+  counts[key] = parseInt(raw, 10);
+  markSkuReportDirty();
+  renderSkuReport();
+}
+
+function skuPassesFilter(filter, c) {
+  return filter === 'all' ||
+    (filter === 'missing' && isSkuRegistered(c) && c.f > 0) ||
+    (filter === 'pending' && !isSkuComplete(currentSkuReport(), c.skuId));
+}
+
 function setSkuFilter(filter) {
+  const report = currentSkuReport();
   skuReport.filter = filter;
+  skuReport.filterIds = report && filter !== 'all'
+    ? new Set(report.skus.filter(s => skuPassesFilter(filter, { ...report.counts[s.id], skuId: s.id })).map(s => s.id))
+    : null;
   renderSkuReport();
 }
 
@@ -6254,45 +6839,205 @@ function onSkuSearch(value) {
   renderSkuReport();
 }
 
-// ── Photo → multiple SKUs ───────────────────────────────────────────────
+// ── Before/after photo pairs ("góndolas") ───────────────────────────────
 
-function captureSkuPhoto(skuId) {
+// Camera only: a photo whose file is older than this came from the photo library.
+const MAX_PHOTO_AGE_MS = 2 * 60 * 1000;
+
+function pickCameraPhoto(onPhoto) {
   const input = document.getElementById('camera-sku-photo');
   input.value = '';
   input.onchange = () => {
     const file = input.files[0];
-    if (file) openPhotoSheet({ mode: 'new', file, url: URL.createObjectURL(file), originSkuId: skuId, selected: new Set([skuId]) });
+    if (!file) return;
+    if (file.lastModified && Date.now() - file.lastModified > MAX_PHOTO_AGE_MS) {
+      toast('Use la cámara para tomar una foto nueva. No se permiten fotos de la galería.', 4500);
+      return;
+    }
+    onPhoto(file);
   };
   input.click();
 }
 
-function editSkuPhoto(photoId) {
-  const photo = currentSkuReport().photos.find(p => p.id === photoId);
-  openPhotoSheet({ mode: 'edit', photoId, url: photo.url, selected: new Set(photo.skuIds) });
+function pairPhotoForm(file) {
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('file_modified_at', String(file.lastModified || ''));
+  formData.append('latitude', visitState.gps.lat || '');
+  formData.append('longitude', visitState.gps.lng || '');
+  formData.append('gps_accuracy', visitState.gps.accuracy || '');
+  return formData;
+}
+
+function upsertPair(report, pair) {
+  const i = report.pairs.findIndex(p => p.group_id === pair.group_id);
+  if (i >= 0) report.pairs[i] = pair; else report.pairs.push(pair);
+}
+
+function renderPhotoPairs(report) {
+  const el = document.getElementById('skr-pairs');
+  const skuName = id => report.skus.find(s => s.id === id)?.name || `SKU ${id}`;
+  const thumb = (photo, label) => photo
+    ? `<button type="button" class="skr-pair-photo" onclick="openPhotoViewer('${escapeHtml(photo.url)}', this.querySelector('span').textContent)"><img src="${escapeHtml(photo.url)}" alt="${label}"><span>${label}</span></button>`
+    : `<div class="skr-pair-photo is-empty"><span>${label}</span></div>`;
+  const unassigned = report.skus.filter(s => !pairOfSku(report, s.id)).length;
+
+  el.innerHTML = `
+    <div class="skr-pairs-head">
+      <div>
+        <div class="skr-pairs-title">Fotos de góndola</div>
+        <div class="skr-pairs-sub">${unassigned ? `${unassigned} SKU${unassigned === 1 ? '' : 's'} sin góndola` : 'Todos los SKUs están en una góndola'}</div>
+      </div>
+      ${unassigned ? `<button class="skr-cam needs-photo" onclick="startPhotoPair()">${SKR_ICON_CAMERA}<span>Foto antes</span></button>` : ''}
+    </div>
+    ${report.pairs.map(pair => `
+      <section class="skr-pair ${pair.despues ? 'is-done' : ''}" id="pair-${pair.group_id}">
+        <div class="skr-pair-head">
+          <strong>Góndola ${pair.number}</strong>
+          <span>${pair.despues ? '✓ Completa' : 'Falta foto después'}</span>
+        </div>
+        <div class="skr-pair-photos">${thumb(pair.antes, 'Antes')}${thumb(pair.despues, 'Después')}</div>
+        <div class="skr-pair-skus">${pair.sku_ids.map(id => escapeHtml(skuName(id))).join(' · ')}</div>
+        <div class="skr-pair-actions">
+          ${pair.despues
+            ? `<p class="skr-pair-hint">SKUs bloqueados porque ya hay foto después. Para cambiarlos, elimine la foto después.</p>
+               <button class="skr-btn-ghost" onclick="takeFotoDespues('${pair.group_id}')">Repetir foto después</button>
+               <button class="skr-btn-ghost" onclick="deleteFotoDespues('${pair.group_id}')">Eliminar foto después</button>`
+            : `<button class="skr-save is-ready" onclick="takeFotoDespues('${pair.group_id}')">${SKR_ICON_CAMERA} Tomar foto después</button>
+               <button class="skr-btn-ghost" onclick="editPairSkus('${pair.group_id}')">Cambiar SKUs</button>
+               <button class="skr-btn-ghost" onclick="retakeFotoAntes('${pair.group_id}')">Repetir foto antes</button>`}
+          <button class="skr-btn-ghost is-danger" onclick="deletePhotoPair('${pair.group_id}')">Eliminar góndola</button>
+        </div>
+      </section>`).join('')}`;
+}
+
+// Full-screen photo viewer with a close button (opening the image as its own page
+// leaves an installed app with no way back).
+function openPhotoViewer(url, caption = '') {
+  let el = document.getElementById('photo-viewer');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'photo-viewer';
+    el.className = 'photo-viewer';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    el.innerHTML = `
+      <button type="button" class="photo-viewer-close" aria-label="Cerrar foto" onclick="closePhotoViewer()">✕ Cerrar</button>
+      <img alt="">
+      <div class="photo-viewer-caption"></div>`;
+    el.addEventListener('click', e => { if (e.target === el) closePhotoViewer(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') closePhotoViewer(); });
+    document.body.appendChild(el);
+  }
+  el.querySelector('img').src = url;
+  el.querySelector('img').alt = caption;
+  el.querySelector('.photo-viewer-caption').textContent = caption;
+  el.hidden = false;
+  el.querySelector('.photo-viewer-close').focus();
+}
+
+function closePhotoViewer() {
+  const el = document.getElementById('photo-viewer');
+  if (el) el.hidden = true;
+}
+
+function scrollToPair(groupId) {
+  document.getElementById(`pair-${groupId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+function startPhotoPair(skuId = null) {
+  pickCameraPhoto(file => openPhotoSheet({
+    mode: 'new', file, url: URL.createObjectURL(file), originSkuId: skuId,
+    selected: new Set(skuId ? [skuId] : []),
+  }));
+}
+
+function editPairSkus(groupId) {
+  const pair = currentSkuReport().pairs.find(p => p.group_id === groupId);
+  openPhotoSheet({ mode: 'edit', groupId, url: pair.antes.url, selected: new Set(pair.sku_ids) });
+}
+
+async function pairRequest(path, options, okMessage) {
+  const report = currentSkuReport();
+  try {
+    const result = await api(`/visits/${visitState.visitId}/photo-pairs${path}`, options);
+    if (result?.group_id) upsertPair(report, result);
+    if (okMessage) toast(okMessage);
+    renderSkuReport();
+    return result;
+  } catch (err) {
+    toast('Error: ' + err.message, 4500);
+    return null;
+  }
+}
+
+function takeFotoDespues(groupId) {
+  pickCameraPhoto(file => {
+    toast('Subiendo foto después…');
+    const pair = currentSkuReport().pairs.find(p => p.group_id === groupId);
+    pairRequest(`/${groupId}/despues`, { method: 'POST', body: pairPhotoForm(file) },
+      `Foto después guardada · Góndola ${pair.number}`);
+  });
+}
+
+function retakeFotoAntes(groupId) {
+  pickCameraPhoto(file => {
+    toast('Subiendo foto antes…');
+    pairRequest(`/${groupId}/antes`, { method: 'POST', body: pairPhotoForm(file) }, 'Foto antes reemplazada');
+  });
+}
+
+function deleteFotoDespues(groupId) {
+  if (!confirm('¿Eliminar la foto después? Podrá tomarla de nuevo.')) return;
+  pairRequest(`/${groupId}?only=despues`, { method: 'DELETE' }, 'Foto después eliminada');
+}
+
+async function deletePhotoPair(groupId) {
+  const report = currentSkuReport();
+  const pair = report.pairs.find(p => p.group_id === groupId);
+  if (!confirm(`¿Eliminar la Góndola ${pair.number} y sus fotos? Sus SKUs quedarán sin góndola.`)) return;
+  const ok = await pairRequest(`/${groupId}`, { method: 'DELETE' }, `Góndola ${pair.number} eliminada`);
+  if (ok) {
+    report.pairs = report.pairs.filter(p => p.group_id !== groupId);
+    // Renumber like the server does (order taken)
+    report.pairs.forEach((p, i) => { p.number = i + 1; });
+    renderSkuReport();
+  }
 }
 
 function openPhotoSheet(sheet) {
   const report = currentSkuReport();
-  // Pre-selected SKUs go first so the one the photo was taken for is always in view.
+  const otherPair = id => report.pairs.find(p => p.group_id !== sheet.groupId && p.sku_ids.includes(id));
+  // The SKU the photo was taken for first, then free SKUs, then SKUs already in another góndola.
   sheet.order = [
     ...report.skus.filter(s => sheet.selected.has(s.id)),
-    ...report.skus.filter(s => !sheet.selected.has(s.id)),
+    ...report.skus.filter(s => !sheet.selected.has(s.id) && !otherPair(s.id)),
+    ...report.skus.filter(s => !sheet.selected.has(s.id) && otherPair(s.id)),
   ];
   photoSheet = sheet;
+  const free = report.skus.filter(s => !otherPair(s.id)).length;
+  document.getElementById('skr-sheet-progress').textContent =
+    `${report.skus.length - free} de ${report.skus.length} SKUs ya están en otra góndola · ${free} disponibles`;
 
   document.getElementById('skr-sheet-title').textContent =
-    sheet.mode === 'new' ? '¿Qué SKUs aparecen en la foto?' : 'SKUs en esta foto';
+    sheet.mode === 'new' ? 'Foto antes: ¿qué SKUs aparecen?' : 'Cambiar SKUs de la góndola';
   document.getElementById('skr-sheet-photo').src = sheet.url;
-  document.getElementById('skr-sheet-list').innerHTML = sheet.order.map(sku => `
+  document.getElementById('skr-sheet-list').innerHTML = sheet.order.map(sku => {
+    const taken = otherPair(sku.id);
+    return `
     <li>
-      <label class="skr-check">
-        <input type="checkbox" ${sheet.selected.has(sku.id) ? 'checked' : ''} onchange="togglePhotoSheetSku(${sku.id}, this.checked)">
+      <label class="skr-check ${taken ? 'is-taken' : ''}">
+        <input type="checkbox" ${sheet.selected.has(sku.id) ? 'checked' : ''} ${taken ? 'disabled' : ''} onchange="togglePhotoSheetSku(${sku.id}, this.checked)">
         <span class="skr-check-text">
           <span class="skr-check-name">${escapeHtml(sku.name)}</span>
           <span class="skr-check-code">SKU ${escapeHtml(skuCode(sku))}${sku.id === sheet.originSkuId ? ' · Tomada para este SKU' : ''}</span>
         </span>
+        ${taken
+          ? `<span class="skr-photo-tag has-photo">📷 En Góndola ${taken.number}</span>`
+          : '<span class="skr-photo-tag">Sin foto</span>'}
       </label>
-    </li>`).join('');
+    </li>`;
+  }).join('');
 
   updatePhotoSheetConfirm();
   document.getElementById('skr-photo-sheet').hidden = false;
@@ -6308,13 +7053,10 @@ function togglePhotoSheetSku(skuId, checked) {
 function updatePhotoSheetConfirm() {
   const btn = document.getElementById('skr-sheet-confirm');
   const n = photoSheet.selected.size;
-  if (photoSheet.mode === 'edit' && n === 0) {
-    btn.textContent = 'Quitar foto';
-    btn.disabled = false;
-  } else {
-    btn.textContent = `Asociar a ${n} SKU${n === 1 ? '' : 's'}`;
-    btn.disabled = n === 0;
-  }
+  btn.textContent = photoSheet.mode === 'new'
+    ? `Guardar foto antes (${n} SKU${n === 1 ? '' : 's'})`
+    : `Guardar (${n} SKU${n === 1 ? '' : 's'})`;
+  btn.disabled = n === 0;
 }
 
 function closePhotoSheet() {
@@ -6326,39 +7068,23 @@ function closePhotoSheet() {
 
 async function confirmPhotoSheet() {
   const sheet = photoSheet;
-  const report = currentSkuReport();
   const skuIds = [...sheet.selected];
-
-  if (sheet.mode === 'edit') {
-    report.photos.find(p => p.id === sheet.photoId).skuIds = skuIds;
-    markSkuReportDirty();
-    closePhotoSheet();
-    renderSkuReport();
-    toast(skuIds.length ? `Foto asociada a ${skuIds.length} SKU${skuIds.length === 1 ? '' : 's'}` : 'Foto quitada');
-    return;
-  }
-
   const btn = document.getElementById('skr-sheet-confirm');
   btn.disabled = true;
-  btn.textContent = 'Subiendo…';
-  try {
-    const formData = new FormData();
-    formData.append('file', sheet.file);
-    formData.append('photo_type', 'sku_photo');
+  btn.textContent = sheet.mode === 'new' ? 'Subiendo…' : 'Guardando…';
+
+  let pair;
+  if (sheet.mode === 'edit') {
+    pair = await pairRequest(`/${sheet.groupId}`, {
+      method: 'PUT', body: JSON.stringify({ sku_ids: skuIds }),
+    }, 'SKUs de la góndola actualizados');
+  } else {
+    const formData = pairPhotoForm(sheet.file);
     formData.append('segment', workflowState.currentSegment);
     formData.append('sku_ids', skuIds.join(','));
-    formData.append('latitude', visitState.gps.lat || '');
-    formData.append('longitude', visitState.gps.lng || '');
-    formData.append('gps_accuracy', visitState.gps.accuracy || '');
-    formData.append('captured_at', new Date().toISOString());
-    const photo = await api(`/visits/${visitState.visitId}/photos`, { method: 'POST', body: formData });
-
-    report.photos.push({ id: photo.id, url: photo.file_path, skuIds });
-    closePhotoSheet();
-    renderSkuReport();
-    toast(`Foto asociada a ${skuIds.length} SKU${skuIds.length === 1 ? '' : 's'}`);
-  } catch (err) {
-    toast('Error subiendo foto: ' + err.message);
-    if (photoSheet === sheet) updatePhotoSheetConfirm();
+    pair = await pairRequest('', { method: 'POST', body: formData }, '');
+    if (pair) toast(`Góndola ${pair.number} creada · ahora trabaje y tome la foto después`, 4000);
   }
+  if (pair) closePhotoSheet();
+  else if (photoSheet === sheet) updatePhotoSheetConfirm();
 }

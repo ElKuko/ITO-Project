@@ -17,24 +17,68 @@ Base.metadata.create_all(bind=engine)
 
 
 def add_missing_columns():
-    """create_all() never alters existing tables, so add columns introduced after a DB was created."""
-    new_columns = {
-        "visit_sku_actions": {
-            "segment": "VARCHAR(30)",
-            "cajas_puestas": "INTEGER",
-            "cajas_faltaron": "INTEGER",
-        },
-    }
+    """create_all() never alters existing tables, so add any column the models define
+    that an older database is missing (e.g. a local ito.db created by an earlier version).
+    Columns are added as nullable; existing rows get NULL or the column's simple default."""
     inspector = inspect(engine)
     with engine.begin() as conn:
-        for table, columns in new_columns.items():
-            existing = {c["name"] for c in inspector.get_columns(table)}
-            for name, sql_type in columns.items():
-                if name not in existing:
-                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}"))
+        for table in Base.metadata.sorted_tables:
+            if not inspector.has_table(table.name):
+                continue
+            existing = {c["name"] for c in inspector.get_columns(table.name)}
+            for column in table.columns:
+                if column.name in existing:
+                    continue
+                col_type = column.type.compile(dialect=engine.dialect)
+                default = ""
+                if isinstance(column.default.arg if column.default is not None else None, (bool, int, float, str)):
+                    value = column.default.arg
+                    default = f" DEFAULT {int(value) if isinstance(value, bool) else repr(value)}"
+                conn.execute(text(f'ALTER TABLE {table.name} ADD COLUMN "{column.name}" {col_type}{default}'))
+                print(f"Added missing column {table.name}.{column.name}")
+
+
+def relax_stale_not_null():
+    """Older databases can have NOT NULL on columns the models now leave optional
+    (e.g. visit_sku_actions.action_type, which box-count rows don't use), making
+    inserts fail. Drop those constraints so the database matches the models."""
+    inspector = inspect(engine)
+    for table in Base.metadata.sorted_tables:
+        if not inspector.has_table(table.name):
+            continue
+        db_cols = {c["name"]: c for c in inspector.get_columns(table.name)}
+        stale = [
+            col.name for col in table.columns
+            if col.nullable and not col.primary_key
+            and col.name in db_cols and not db_cols[col.name]["nullable"]
+        ]
+        if not stale:
+            continue
+        print(f"Making optional in {table.name}: {', '.join(stale)}")
+        if engine.dialect.name != "sqlite":
+            with engine.begin() as conn:
+                for name in stale:
+                    conn.execute(text(f'ALTER TABLE {table.name} ALTER COLUMN "{name}" DROP NOT NULL'))
+            continue
+        # SQLite can't alter a column: rebuild the table from the model and copy the rows over.
+        shared = [c.name for c in table.columns if c.name in db_cols]
+        cols = ", ".join(f'"{c}"' for c in shared)
+        old = f"{table.name}__old"
+        with engine.begin() as conn:
+            conn.execute(text("PRAGMA foreign_keys=OFF"))
+            for (index,) in conn.execute(text(
+                "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name=:t AND sql IS NOT NULL"
+            ), {"t": table.name}).fetchall():
+                conn.execute(text(f'DROP INDEX "{index}"'))
+            conn.execute(text(f'ALTER TABLE {table.name} RENAME TO "{old}"'))
+            table.create(conn)
+            conn.execute(text(f'INSERT INTO {table.name} ({cols}) SELECT {cols} FROM "{old}"'))
+            conn.execute(text(f'DROP TABLE "{old}"'))
+            conn.execute(text("PRAGMA foreign_keys=ON"))
 
 
 add_missing_columns()
+relax_stale_not_null()
 
 
 def seed_if_empty():
@@ -72,6 +116,17 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+@app.middleware("http")
+async def revalidate_app_files(request: Request, call_next):
+    """Make browsers check for a newer app.js/style.css/index.html on every load
+    (cheap: unchanged files come back as 304), so phones don't keep running old code."""
+    response = await call_next(request)
+    path = request.url.path
+    if not path.startswith(("/api/", "/uploads/")):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
 
 # ── API Routers ───────────────────────────────────────────────────────────
 app.include_router(auth.router)
