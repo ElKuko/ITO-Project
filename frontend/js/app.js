@@ -2566,7 +2566,7 @@ function renderSkuTable(skus) {
           <table>
             <thead>
               <tr>
-                <th>Nombre</th><th>Marca</th><th>Categoría</th><th>Código</th><th>Estado</th><th>Acciones</th>
+                <th>Nombre</th><th>Marca</th><th>Categoría</th><th>UPC</th><th>BHI Vendor</th><th>BHI Item</th><th>Estado</th><th>Acciones</th>
               </tr>
             </thead>
             <tbody>
@@ -2576,6 +2576,8 @@ function renderSkuTable(skus) {
                   <td>${s.brand}</td>
                   <td>${s.category || '-'}</td>
                   <td>${s.barcode || '-'}</td>
+                  <td>${escapeHtml(s.bhi_vendor_id || '-')}</td>
+                  <td>${escapeHtml(s.bhi_item_id || '-')}</td>
                   <td><span class="${s.is_active ? 'status-active' : 'status-inactive'}">${s.is_active ? 'Activo' : 'Inactivo'}</span></td>
                   <td class="action-btns">
                     <button class="btn-edit" onclick="editSku(${s.id})">Editar</button>
@@ -2599,7 +2601,8 @@ function filterSkuTable() {
   const filtered = adminData.skus.filter(s =>
     s.name.toLowerCase().includes(search) ||
     s.brand.toLowerCase().includes(search) ||
-    (s.barcode && s.barcode.includes(search))
+    (s.barcode && s.barcode.includes(search)) ||
+    (s.bhi_item_id && s.bhi_item_id.includes(search))
   );
   renderSkuTable(filtered);
 }
@@ -2621,6 +2624,8 @@ function showSkuModal(skuId = null) {
       document.getElementById('sku-brand').value = sku.brand;
       document.getElementById('sku-category').value = sku.category || '';
       document.getElementById('sku-barcode').value = sku.barcode || '';
+      document.getElementById('sku-bhi-vendor').value = sku.bhi_vendor_id || '';
+      document.getElementById('sku-bhi-item').value = sku.bhi_item_id || '';
       document.getElementById('sku-image').value = sku.image_url || '';
     }
   } else {
@@ -2643,6 +2648,8 @@ async function saveSku(e) {
     brand: document.getElementById('sku-brand').value,
     category: document.getElementById('sku-category').value || null,
     barcode: document.getElementById('sku-barcode').value || null,
+    bhi_vendor_id: document.getElementById('sku-bhi-vendor').value.trim() || null,
+    bhi_item_id: document.getElementById('sku-bhi-item').value.trim() || null,
     image_url: document.getElementById('sku-image').value || null,
   };
 

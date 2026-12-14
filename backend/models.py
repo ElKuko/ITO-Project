@@ -69,7 +69,10 @@ class SKU(Base):
     category = Column(String(100), nullable=True)
     # Store section: produce | provisiones | congelados
     section = Column(String(50), nullable=True, index=True)
-    barcode = Column(String(50), nullable=True, unique=True)
+    barcode = Column(String(50), nullable=True, unique=True)  # UPC
+    # Distributor (BHI) identifiers, shown in seller messages
+    bhi_vendor_id = Column(String(20), nullable=True)
+    bhi_item_id = Column(String(20), nullable=True)
     image_url = Column(String(500), nullable=True)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)

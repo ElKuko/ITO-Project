@@ -103,6 +103,36 @@ def seed_if_empty():
 # Run auto-seed on startup
 seed_if_empty()
 
+
+def fill_bhi_ids():
+    """Fill each SKU's BHI vendor/item IDs from scripts/data/bhi_items.csv, matching by UPC.
+    Only fills SKUs that have neither ID yet, so admin edits are never overwritten. When the
+    list has two BHI items for one UPC (two pack sizes), the first one listed is used."""
+    import csv
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "data", "bhi_items.csv")
+    if not os.path.exists(path):
+        return
+    by_upc = {}
+    with open(path, encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            by_upc.setdefault(row["upc"].strip(), row)
+    db = SessionLocal()
+    try:
+        filled = 0
+        for sku in db.query(SKU).filter(SKU.bhi_vendor_id == None, SKU.bhi_item_id == None):
+            row = by_upc.get("".join(ch for ch in (sku.barcode or "") if ch.isdigit()))
+            if row:
+                sku.bhi_vendor_id, sku.bhi_item_id = row["bhi_vendor_id"].strip(), row["bhi_item_id"].strip()
+                filled += 1
+        db.commit()
+        if filled:
+            print(f"BHI IDs filled for {filled} SKUs")
+    finally:
+        db.close()
+
+
+fill_bhi_ids()
+
 app = FastAPI(
     title="Ito Merchandising API",
     description="Shelf audit and store visit management for Ito merchandisers in Puerto Rico",

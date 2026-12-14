@@ -297,6 +297,11 @@ def test_seller_communication():
     # B handles one SKU at one store (more specific than A's default)
     db = SessionLocal()
     db.add(SellerAssignment(seller_id=b["id"], store_id=stores[0].id, sku_id=produce[1]))
+    # BHI IDs come from scripts/data/bhi_items.csv on startup, matched by UPC
+    recaito = db.query(SKU).filter_by(barcode="850049005012").first()
+    assert (recaito.bhi_vendor_id, recaito.bhi_item_id) == ("213358D", "358010")
+    p0_sku = db.query(SKU).get(produce[0])
+    p0_sku.barcode, p0_sku.bhi_vendor_id, p0_sku.bhi_item_id = "850049999999", "213358D", "999001"
     db.commit()
     db.close()
 
@@ -313,6 +318,7 @@ def test_seller_communication():
     text = by_seller["Vendedor A"]["message_text"]
     assert "Total: 8 cajas para ordenar" in text and stores[0].name in text and "no es una orden de compra" in text
     assert ": 4 cajas" not in text  # cajas puestas never appear; p2 (0 para ordenar) is left out
+    assert "UPC 850049999999 · BHI Item 999001 · Vendor 213358D" in text
     assert by_seller["Vendedor A"]["phone_digits"] == "7875550101"
 
     # Opening isn't evidence; each seller needs their own evidence before the visit is finalized

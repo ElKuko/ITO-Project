@@ -126,8 +126,15 @@ def _seller_for(assignments: dict, store_id: int, sku_id: int):
 
 def _message_text(visit: StoreVisit, merchandiser: str, items: list[dict], total: int) -> str:
     when = to_pr(visit.end_time or datetime.utcnow())
-    lines = "\n".join(f"- {i['sku_code'] or i['sku_id']} – {i['sku_name']}: {i['cajas']} caja{'s' if i['cajas'] != 1 else ''}"
-                      for i in items)
+    def line(i):
+        ids = " · ".join(part for part in (
+            f"UPC {i['upc']}" if i.get("upc") else "",
+            f"BHI Item {i['bhi_item_id']}" if i.get("bhi_item_id") else "",
+            f"Vendor {i['bhi_vendor_id']}" if i.get("bhi_vendor_id") else "",
+        ) if part)
+        return f"- {i['sku_name']}: {i['cajas']} caja{'s' if i['cajas'] != 1 else ''}" + (f"\n  {ids}" if ids else "")
+
+    lines = "\n".join(line(i) for i in items)
     store = visit.store.name if visit.store else f"Tienda {visit.store_id}"
     return (
         "Saludos,\n\n"
@@ -157,6 +164,9 @@ def generate_seller_messages(db: Session, visit: StoreVisit) -> str:
         key = seller.id if seller else None
         groups.setdefault(key, (seller, []))[1].append({
             "sku_id": a.sku_id, "sku_code": a.sku_code, "sku_name": a.sku_name or (a.sku.name if a.sku else ""),
+            "upc": a.sku_code or (a.sku.barcode if a.sku else None),
+            "bhi_vendor_id": a.sku.bhi_vendor_id if a.sku else None,
+            "bhi_item_id": a.sku.bhi_item_id if a.sku else None,
             "segment": a.segment, "cajas": a.cajas_faltaron,
         })
 
