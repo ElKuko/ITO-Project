@@ -7358,8 +7358,12 @@ async function confirmPhotoSheet() {
 
 let commState = { visitId: null, data: null, evidenceFor: null };
 
-function waPhone(digits) {
-  return digits && digits.length === 10 ? '1' + digits : digits;  // PR / US numbers
+// Links open WhatsApp / SMS with the message typed and no recipient, so the merchandiser
+// picks the seller's contact in the app.
+function smsLink(text) {
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  return `sms:${isIOS ? '&' : '?'}body=${encodeURIComponent(text)}`;
 }
 
 async function loadPendingCommunication() {
@@ -7410,7 +7414,7 @@ function renderCommunication() {
     <div class="card comm-head">
       <div class="skr-gate-step">${done ? 'Visita finalizada' : 'Último paso · Avisar a vendedores'}</div>
       <h3 style="margin:4px 0;">${escapeHtml(d.store_name || '')}</h3>
-      <p class="meta" style="margin:0 0 8px;">Envíe a cada vendedor su mensaje con las cajas para ordenar y suba una captura de pantalla como evidencia.</p>
+      <p class="meta" style="margin:0 0 8px;">Toque WhatsApp o SMS: se abre con el mensaje escrito y usted elige el contacto del vendedor. Luego suba una captura de pantalla como evidencia.</p>
       <div class="skr-gate-progress" role="progressbar" aria-valuemin="0" aria-valuemax="${d.required}" aria-valuenow="${d.with_evidence}"
         aria-label="Mensajes con evidencia"><span style="width:${d.required ? (d.with_evidence / d.required) * 100 : 100}%"></span></div>
       <div class="skr-gate-count"><b>${d.with_evidence} de ${d.required}</b> con evidencia</div>
@@ -7427,9 +7431,9 @@ function renderCommunication() {
         <div class="comm-summary">${m.items.length} SKU${m.items.length === 1 ? '' : 's'} · <b>${m.total_cajas} cajas para ordenar</b></div>
         <details class="comm-preview"><summary>Ver mensaje</summary><pre>${escapeHtml(m.message_text)}</pre></details>
         <div class="comm-actions">
-          <a class="btn comm-wa" href="https://wa.me/${waPhone(m.phone_digits)}?text=${encodeURIComponent(m.message_text)}"
+          <a class="btn comm-wa" href="https://wa.me/?text=${encodeURIComponent(m.message_text)}"
             target="_blank" rel="noopener" onclick="markCommOpened(${m.id}, 'whatsapp')">WhatsApp</a>
-          <a class="btn btn-outline" href="sms:+${waPhone(m.phone_digits)}?&body=${encodeURIComponent(m.message_text)}"
+          <a class="btn btn-outline" href="${smsLink(m.message_text)}"
             onclick="markCommOpened(${m.id}, 'sms')">SMS</a>
           <button type="button" class="btn btn-outline" onclick="copyCommMessage(${m.id})">Copiar</button>
         </div>
@@ -7525,7 +7529,7 @@ async function loadSellers() {
     body.innerHTML = sellersCache.length ? sellersCache.map(s => `
       <tr>
         <td>${escapeHtml(s.name)}</td>
-        <td>${escapeHtml(s.phone)}</td>
+        <td>${escapeHtml(s.phone || '—')}</td>
         <td>${escapeHtml(s.distributor || '—')}</td>
         <td>${s.applies_to_all ? '<span class="badge badge-green">Todas las tiendas y SKUs</span>' : '<span class="meta">Sin asignación</span>'}</td>
         <td style="white-space:nowrap;">

@@ -339,3 +339,7 @@ def test_seller_communication():
     msgs = client.get(f"/api/visits/{visit3}/communication", headers=admin).json()["messages"]
     assert len(msgs) == 1 and msgs[0]["seller_id"] is None and msgs[0]["total_cajas"] == 2
     assert [s["name"] for s in client.get("/api/sellers/", headers=admin).json()] == ["Vendedor B"]
+    # The phone is optional: messages open WhatsApp/SMS without a recipient
+    c = client.post("/api/sellers/", headers=admin, json={"name": "Vendedor C", "applies_to_all": True})
+    assert c.status_code == 200 and c.json()["phone"] is None and c.json()["applies_to_all"]
+    assert client.post("/api/sellers/", headers=admin, json={"name": " "}).status_code == 400

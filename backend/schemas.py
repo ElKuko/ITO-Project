@@ -631,7 +631,7 @@ class SegmentSummary(BaseModel):
 
 class SellerIn(BaseModel):
     name: str
-    phone: str
+    phone: Optional[str] = None
     distributor: Optional[str] = None
     applies_to_all: bool = False  # default seller for every store and SKU
 

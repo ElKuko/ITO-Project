@@ -431,7 +431,7 @@ class Seller(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(100), nullable=False)
-    phone = Column(String(30), nullable=False)
+    phone = Column(String(30), nullable=True)  # for reference: messages open without a recipient
     distributor = Column(String(100), nullable=True)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)

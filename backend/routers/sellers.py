@@ -63,9 +63,10 @@ def list_sellers(db: Session = Depends(get_db), _=Depends(require_admin)):
 
 @router.post("/")
 def create_seller(req: SellerIn, db: Session = Depends(get_db), _=Depends(require_admin)):
-    if not req.name.strip() or not _phone_digits(req.phone):
-        raise HTTPException(status_code=400, detail="Nombre y teléfono son requeridos")
-    seller = Seller(name=req.name.strip(), phone=req.phone.strip(), distributor=(req.distributor or "").strip() or None)
+    if not req.name.strip():
+        raise HTTPException(status_code=400, detail="El nombre es requerido")
+    seller = Seller(name=req.name.strip(), phone=(req.phone or "").strip() or None,
+                    distributor=(req.distributor or "").strip() or None)
     db.add(seller)
     db.flush()
     _set_applies_to_all(db, seller, req.applies_to_all)
@@ -79,9 +80,9 @@ def update_seller(seller_id: int, req: SellerIn, db: Session = Depends(get_db), 
     seller = db.query(Seller).filter(Seller.id == seller_id, Seller.is_active == True).first()
     if not seller:
         raise HTTPException(status_code=404, detail="Vendedor no encontrado")
-    if not req.name.strip() or not _phone_digits(req.phone):
-        raise HTTPException(status_code=400, detail="Nombre y teléfono son requeridos")
-    seller.name, seller.phone = req.name.strip(), req.phone.strip()
+    if not req.name.strip():
+        raise HTTPException(status_code=400, detail="El nombre es requerido")
+    seller.name, seller.phone = req.name.strip(), (req.phone or "").strip() or None
     seller.distributor = (req.distributor or "").strip() or None
     _set_applies_to_all(db, seller, req.applies_to_all)
     db.commit()
