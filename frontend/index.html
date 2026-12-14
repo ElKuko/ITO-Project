@@ -10,7 +10,7 @@
   <title>Ito Merchandising</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="/css/style.css?v=20261119c">
+  <link rel="stylesheet" href="/css/style.css?v=20261214b">
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
 </head>
@@ -122,17 +122,17 @@
             <p class="meta">Seleccione la sección de la tienda donde va a trabajar. Complete todas para enviar la visita.</p>
 
             <div class="segment-grid" id="segment-grid">
-              <button class="segment-card" data-segment="produce" data-status="pendiente" onclick="enterSegment('produce')">
+              <button class="segment-card" data-segment="produce" data-status="pendiente" onclick="openSegment('produce')">
                 <div class="segment-icon">🥬</div>
                 <div class="segment-name">Produce</div>
                 <div class="segment-status" id="segment-status-produce">Pendiente</div>
               </button>
-              <button class="segment-card" data-segment="provisiones" data-status="pendiente" onclick="enterSegment('provisiones')">
+              <button class="segment-card" data-segment="provisiones" data-status="pendiente" onclick="openSegment('provisiones')">
                 <div class="segment-icon">🥫</div>
                 <div class="segment-name">Provisiones</div>
                 <div class="segment-status" id="segment-status-provisiones">Pendiente</div>
               </button>
-              <button class="segment-card" data-segment="congelados" data-status="pendiente" onclick="enterSegment('congelados')">
+              <button class="segment-card" data-segment="congelados" data-status="pendiente" onclick="openSegment('congelados')">
                 <div class="segment-icon">🧊</div>
                 <div class="segment-name">Congelados</div>
                 <div class="segment-status" id="segment-status-congelados">Pendiente</div>
@@ -200,27 +200,28 @@
                 <div class="skr-total skr-total-f">
                   <div class="skr-total-label">
                     <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4"></path><path d="M12 17h.01"></path><path d="M10.3 3.9L2.4 18a2 2 0 001.7 3h15.8a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"></path></svg>
-                    Cajas que faltaron
+                    Cajas para ordenar
                   </div>
                   <div class="skr-total-num" id="skr-tot-f">0</div>
-                  <div class="skr-total-hint">Oportunidad perdida</div>
+                  <div class="skr-total-hint">Cabían, sin inventario</div>
                 </div>
               </div>
 
               <div class="skr-chips" role="group" aria-label="Filtrar SKUs">
                 <button class="skr-chip" id="skr-chip-all" aria-pressed="true" onclick="setSkuFilter('all')">Todos (<span id="skr-n-all">0</span>)</button>
                 <button class="skr-chip" id="skr-chip-pending" aria-pressed="false" onclick="setSkuFilter('pending')">Pendientes (<span id="skr-n-pending">0</span>)</button>
-                <button class="skr-chip" id="skr-chip-missing" aria-pressed="false" onclick="setSkuFilter('missing')">Con faltantes (<span id="skr-n-missing">0</span>)</button>
+                <button class="skr-chip" id="skr-chip-missing" aria-pressed="false" onclick="setSkuFilter('missing')">Para ordenar (<span id="skr-n-missing">0</span>)</button>
               </div>
             </header>
 
-            <div class="skr-pairs" id="skr-pairs"></div>
+            <div class="skr-gate" id="skr-gate"></div>
             <div class="skr-list" id="skr-list"></div>
+            <div class="skr-pairs" id="skr-pairs"></div>
 
             <footer class="skr-footer">
               <div class="skr-footer-stats">
                 <div id="skr-touched">0 de 0 SKUs registrados</div>
-                <div class="skr-footer-tot"><span class="skr-p" id="skr-foot-p">0 puestas</span> · <span class="skr-f" id="skr-foot-f">0 faltaron</span></div>
+                <div class="skr-footer-tot"><span class="skr-p" id="skr-foot-p">0 puestas</span> · <span class="skr-f" id="skr-foot-f">0 para ordenar</span></div>
               </div>
               <button class="skr-save" id="btn-completar-seccion" onclick="completarSeccion(this)">Completar sección</button>
             </footer>
@@ -373,7 +374,7 @@
           </div>
           <div class="stat-card">
             <div class="stat-value" id="stat-faltaron">-</div>
-            <div class="stat-label"><span class="cajas-swatch cajas-swatch-f" aria-hidden="true"></span>Cajas que faltaron</div>
+            <div class="stat-label"><span class="cajas-swatch cajas-swatch-f" aria-hidden="true"></span>Cajas para ordenar</div>
           </div>
           <div class="stat-card">
             <div class="stat-value" id="stat-rate">-</div>
@@ -386,11 +387,11 @@
           <div class="cajas-store-head">
             <div>
               <h3 style="margin:0;">Cajas por Tienda</h3>
-              <p class="meta" style="margin:2px 0 0;">% colocación = puestas ÷ (puestas + faltaron). Toque una tienda para ver sus SKUs.</p>
+              <p class="meta" style="margin:2px 0 0;">% colocación = puestas ÷ (puestas + para ordenar). Toque una tienda para ver sus SKUs.</p>
             </div>
             <label class="cajas-sort">Ordenar
               <select id="cajas-sort" onchange="renderCajasStores()">
-                <option value="faltaron">Más cajas faltaron</option>
+                <option value="faltaron">Más cajas para ordenar</option>
                 <option value="puestas">Más cajas puestas</option>
                 <option value="rate">Menor % colocación</option>
                 <option value="name">Nombre</option>
@@ -399,7 +400,7 @@
           </div>
           <div class="cajas-legend" aria-hidden="true">
             <span><span class="cajas-swatch cajas-swatch-p"></span>Cajas puestas</span>
-            <span><span class="cajas-swatch cajas-swatch-f"></span>Cajas que faltaron</span>
+            <span><span class="cajas-swatch cajas-swatch-f"></span>Cajas para ordenar</span>
           </div>
           <div id="cajas-store-list" class="cajas-store-list"><p class="meta">Cargando…</p></div>
         </div>
@@ -547,7 +548,7 @@
             <div class="detalle-head">
               <div>
                 <h4 style="margin:0;">Detalle de Visitas</h4>
-                <p class="meta" style="margin:4px 0 0;">Cada SKU de cada visita enviada: cajas puestas, cajas que faltaron, horas y fotos. Tiempo total en tienda = de la foto de la tienda al envío. Horas en tiempo de Puerto Rico.</p>
+                <p class="meta" style="margin:4px 0 0;">Cada SKU de cada visita enviada: cajas puestas, cajas para ordenar, horas y fotos. Tiempo total en tienda = de la foto de la tienda al envío. Horas en tiempo de Puerto Rico.</p>
               </div>
               <button class="btn btn-primary" id="detalle-download" onclick="downloadDetalleCsv()">Descargar Excel</button>
             </div>
@@ -573,7 +574,7 @@
                 <thead>
                   <tr>
                     <th scope="col">Sección</th><th scope="col">SKU</th>
-                    <th scope="col" class="num">Puestas</th><th scope="col" class="num">Faltaron</th>
+                    <th scope="col" class="num">Puestas</th><th scope="col" class="num">Para ordenar</th>
                     <th scope="col">Foto antes</th><th scope="col">Foto después</th>
                   </tr>
                 </thead>
@@ -931,8 +932,8 @@
     </div>
   </div>
 
-  <script src="/js/api.js?v=20261119c"></script>
-  <script src="/js/app.js?v=20261119c"></script>
+  <script src="/js/api.js?v=20261214b"></script>
+  <script src="/js/app.js?v=20261214b"></script>
   <script>
     // Register service worker for PWA
     if ('serviceWorker' in navigator) {

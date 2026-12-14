@@ -194,17 +194,19 @@ def get_report_filter_options(
 CAJAS_GROUPS = ("store", "sku", "section", "merchandiser", "date", "visit")
 
 
-def _cajas_query(db, store_id, sku_id, section, merchandiser_id, date_from, date_to, region=None):
+def _cajas_query(db, store_id, sku_id, section, merchandiser_id, date_from, date_to, region=None,
+                 include_not_bought=False):
     from datetime import timedelta
     from ..models import StoreVisit, VisitSKUAction
 
     q = db.query(VisitSKUAction, StoreVisit).join(StoreVisit, VisitSKUAction.visit_id == StoreVisit.id).filter(
         VisitSKUAction.segment != None,
         VisitSKUAction.work_item_id == None,
-        VisitSKUAction.cajas_puestas != None,
-        VisitSKUAction.cajas_faltaron != None,
         StoreVisit.status.in_(("submitted", "reviewed")),
     )
+    counted = (VisitSKUAction.cajas_puestas != None) & (VisitSKUAction.cajas_faltaron != None)
+    # "No se compra" SKUs have no counts: only the granular records list them
+    q = q.filter(counted | (VisitSKUAction.no_se_compra == True) if include_not_bought else counted)
     if store_id:
         q = q.filter(StoreVisit.store_id == store_id)
     if region:
@@ -326,7 +328,8 @@ def get_cajas_records(
     from .visits import _segment_pairs, _pair_flags
 
     _require_reports_access(current_user)
-    rows = _cajas_query(db, store_id, sku_id, section, merchandiser_id, date_from, date_to, region).order_by(
+    rows = _cajas_query(db, store_id, sku_id, section, merchandiser_id, date_from, date_to, region,
+                        include_not_bought=True).order_by(
         StoreVisit.start_time.desc(), StoreVisit.id, VisitSKUAction.segment, VisitSKUAction.sku_name
     ).all()
     visit_ids = {v.id for _, v in rows}
@@ -371,6 +374,7 @@ def get_cajas_records(
             "sku_id": a.sku_id,
             "sku_code": a.sku_code,
             "sku_name": a.sku_name or (a.sku.name if a.sku else None),
+            "no_se_compra": bool(a.no_se_compra),
             "cajas_puestas": a.cajas_puestas,
             "cajas_faltaron": a.cajas_faltaron,
             "cajas_puestas_at": iso(a.cajas_puestas_at),

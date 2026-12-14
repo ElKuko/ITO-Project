@@ -229,6 +229,12 @@ class SkuReportSave(BaseModel):
     items: list[SkuReportItem] = []
 
 
+class NoSeCompraUpdate(BaseModel):
+    segment: str
+    sku_id: int
+    no_se_compra: bool
+
+
 class PhotoPairSkus(BaseModel):
     sku_ids: list[int]
 

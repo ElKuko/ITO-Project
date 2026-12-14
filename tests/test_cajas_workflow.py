@@ -85,28 +85,50 @@ def test_cajas_workflow():
     report = client.get(f"/api/visits/{visit}/sku-report?segment=produce", headers=merch).json()
     assert [s["cajas_puestas"] for s in report["skus"]] == [None, None]  # blank, not 0
 
-    # Validation: non-negative, both counts together, only approved SKUs of the section
+    # Photo gate: no counting until every SKU has a foto antes (or is marked "no se compra")
+    r = save("produce", [{"sku_id": p1, "cajas_puestas": 4, "cajas_faltaron": 3}])
+    assert r.status_code == 400 and "foto antes" in r.json()["detail"]
+    pair1 = foto_antes(visit, merch, "produce", [p1])
+    assert pair1["number"] == 1 and pair1["despues"] is None
+    assert save("produce", [{"sku_id": p1, "cajas_puestas": 4, "cajas_faltaron": 3}]).status_code == 400  # p2 pending
+
+    def no_se_compra(sku_id, value, segment="produce", expect=200):
+        r = client.put(f"/api/visits/{visit}/sku-report/no-se-compra", headers=merch,
+                       json={"segment": segment, "sku_id": sku_id, "no_se_compra": value})
+        assert r.status_code == expect, r.text
+        return r.json()
+
+    summary = no_se_compra(p2, True)
+    assert summary["skus_pending_photo"] == 0 and summary["skus_no_se_compra"] == 1
+    foto_antes(visit, merch, "produce", [p2], expect=400)  # a "no se compra" SKU can't go in a góndola
+    no_se_compra(p1, True, expect=400)  # p1 is in Góndola 1
+
+    # Gate open: validation of counts (non-negative, both together, only the section's SKUs)
     assert save("produce", [{"sku_id": p1, "cajas_puestas": -1, "cajas_faltaron": 0}]).status_code == 422
     assert save("produce", [{"sku_id": p1, "cajas_puestas": 1}]).status_code == 400
     assert save("produce", [{"sku_id": skus["provisiones"][0], "cajas_puestas": 1, "cajas_faltaron": 0}]).status_code == 400
-
+    assert save("produce", [{"sku_id": p2, "cajas_puestas": 1, "cajas_faltaron": 0}]).status_code == 400  # no se compra
     assert save("produce", [{"sku_id": p1, "cajas_puestas": 4, "cajas_faltaron": 3}]).json()["status"] == "en_progreso"
     r = client.put(f"/api/visits/{visit}/complete", json={}, headers=merch)
     assert r.status_code == 400  # sections incomplete
 
+    # Undo "no se compra": p2 needs a góndola again before it can be counted
+    assert no_se_compra(p2, False)["skus_pending_photo"] == 1
+    assert save("produce", [{"sku_id": p1, "cajas_puestas": 4, "cajas_faltaron": 3},
+                            {"sku_id": p2, "cajas_puestas": 0, "cajas_faltaron": 0}]).status_code == 400
+    pair1 = client.put(f"/api/visits/{visit}/photo-pairs/{pair1['group_id']}", json={"sku_ids": [p1, p2]}, headers=merch).json()
+    assert pair1["sku_ids"] == sorted([p1, p2])
+
     # 0/0 is a valid, explicit entry
     save("produce", [{"sku_id": p1, "cajas_puestas": 4, "cajas_faltaron": 2},
                      {"sku_id": p2, "cajas_puestas": 0, "cajas_faltaron": 0}])
+    # A photo from the library (file much older than the upload) is flagged
+    old_ms = str(int((__import__("time").time() - 3600) * 1000))
+    pair2 = foto_antes(visit, merch, "provisiones", skus["provisiones"], file_modified_at=old_ms)
     save("provisiones", [{"sku_id": i, "cajas_puestas": 1, "cajas_faltaron": 1} for i in skus["provisiones"]])
 
-    # Counts alone don't complete a section: every SKU needs a before/after photo pair
+    # Counts alone don't complete a section: every góndola needs its foto después
     assert status() == {"produce": "en_progreso", "provisiones": "en_progreso", "congelados": "no_aplica"}
-    pair1 = foto_antes(visit, merch, "produce", [p1])
-    assert pair1["number"] == 1 and pair1["despues"] is None
-    foto_antes(visit, merch, "produce", [p1, p2], expect=400)  # p1 already in Góndola 1
-    pair1 = client.put(f"/api/visits/{visit}/photo-pairs/{pair1['group_id']}", json={"sku_ids": [p1, p2]}, headers=merch).json()
-    assert pair1["sku_ids"] == sorted([p1, p2])
-    assert status()["produce"] == "en_progreso"  # no foto después yet
     r = client.put(f"/api/visits/{visit}/complete", json={}, headers=merch)
     assert r.status_code == 400 and "sin completar" in r.json()["detail"]
 
@@ -119,9 +141,6 @@ def test_cajas_workflow():
     retaken = foto_despues(visit, merch, pair1["group_id"])  # retaking después replaces it
     assert retaken["despues"]["id"] != pair1["despues"]["id"]
 
-    # A photo from the library (file much older than the upload) is flagged
-    old_ms = str(int((__import__("time").time() - 3600) * 1000))
-    pair2 = foto_antes(visit, merch, "provisiones", skus["provisiones"], file_modified_at=old_ms)
     pair2 = foto_despues(visit, merch, pair2["group_id"])
     assert "foto_no_reciente" in pair2["flags"]
     assert status() == {"produce": "completado", "provisiones": "completado", "congelados": "no_aplica"}
@@ -211,3 +230,31 @@ def test_approvals_carry_forward_from_earlier_quarter():
     assert r.status_code == 200
     report = client.get(f"/api/visits/{visit}/sku-report?segment=produce", headers=merch).json()
     assert [s["id"] for s in report["skus"]] == produce[:1]
+
+
+def test_no_se_compra_completes_without_photos_or_counts():
+    """SKUs the store isn't buying need no photos or counts, and stay out of the cajas totals."""
+    merch, admin = login("merch1", "merch123"), login("admin", "admin123")
+    db = SessionLocal()
+    store_id = db.query(Store).order_by(Store.id.desc()).offset(1).first().id
+    db.query(StoreSKUApproval).filter_by(store_id=store_id).delete()
+    produce = [s.id for s in db.query(SKU).filter_by(section="produce", is_active=True).limit(2)]
+    for sku_id in produce:
+        db.add(StoreSKUApproval(store_id=store_id, sku_id=sku_id, quarter=_current_quarter()))
+    db.commit()
+    db.close()
+    visit = client.post("/api/visits/start", json={"store_id": store_id}, headers=merch).json()["visit_id"]
+    for sku_id in produce:
+        r = client.put(f"/api/visits/{visit}/sku-report/no-se-compra", headers=merch,
+                       json={"segment": "produce", "sku_id": sku_id, "no_se_compra": True})
+        assert r.status_code == 200
+    assert r.json()["status"] == "completado"
+    assert client.put(f"/api/visits/{visit}/complete", json={}, headers=merch).status_code == 200
+
+    rows = [r for r in client.get(f"/api/reports/cajas/records?store_id={store_id}", headers=admin).json()]
+    assert len(rows) == 2 and all(r["no_se_compra"] and r["cajas_puestas"] is None for r in rows)
+    assert client.get(f"/api/reports/cajas?group_by=store&store_id={store_id}", headers=admin).json()["rows"] == []
+    # Locked after submission
+    r = client.put(f"/api/visits/{visit}/sku-report/no-se-compra", headers=merch,
+                   json={"segment": "produce", "sku_id": produce[0], "no_se_compra": False})
+    assert r.status_code == 400

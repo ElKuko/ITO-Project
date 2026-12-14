@@ -1155,6 +1155,9 @@ function renderCajasSummary(reports, summaries) {
     const rows = report.skus.map(sku => {
       const c = report.counts[sku.id];
       const reg = isSkuRegistered(c);
+      if (isNotBought(report, sku.id)) {
+        return `<tr class="is-pending"><td>${escapeHtml(sku.name)}</td><td class="num" colspan="2">No se compra</td></tr>`;
+      }
       return `<tr class="${reg ? '' : 'is-pending'}">
         <td>${escapeHtml(sku.name)}</td>
         <td class="num">${reg ? c.p : '—'}</td>
@@ -1163,9 +1166,9 @@ function renderCajasSummary(reports, summaries) {
     }).join('');
     return `
       <div class="cajas-section">
-        <div class="cajas-section-head"><strong>${SEGMENT_LABELS_NEW[s.segment]}</strong><span>${s.skus_reported} de ${s.skus_total} SKUs</span></div>
+        <div class="cajas-section-head"><strong>${SEGMENT_LABELS_NEW[s.segment]}</strong><span>${s.skus_reported} de ${s.skus_total} SKUs${s.skus_no_se_compra ? ` · ${s.skus_no_se_compra} no se compra${s.skus_no_se_compra === 1 ? '' : 'n'}` : ''}</span></div>
         <table class="cajas-table">
-          <thead><tr><th scope="col">SKU</th><th scope="col" class="num">Puestas</th><th scope="col" class="num">Faltaron</th></tr></thead>
+          <thead><tr><th scope="col">SKU</th><th scope="col" class="num">Puestas</th><th scope="col" class="num">Para ordenar</th></tr></thead>
           <tbody>${rows}</tbody>
           <tfoot><tr><th scope="row">Total ${SEGMENT_LABELS_NEW[s.segment]}</th><td class="num">${s.cajas_puestas}</td><td class="num">${s.cajas_faltaron}</td></tr></tfoot>
         </table>
@@ -1174,7 +1177,7 @@ function renderCajasSummary(reports, summaries) {
   return `${sections || '<p class="meta">Esta tienda no tiene SKUs aprobados este trimestre.</p>'}
     <div class="cajas-grand-total">
       <span>Total de la visita</span>
-      <span><span class="skr-p">${totP} puestas</span> · <span class="skr-f">${totF} faltaron</span></span>
+      <span><span class="skr-p">${totP} puestas</span> · <span class="skr-f">${totF} para ordenar</span></span>
     </div>`;
 }
 
@@ -1517,13 +1520,16 @@ function startCajasEdit() {
     const report = reports[s.segment];
     const rows = report.skus.map(sku => {
       const c = report.counts[sku.id];
+      if (isNotBought(report, sku.id)) {
+        return `<tr><td>${escapeHtml(sku.name)}</td><td class="num" colspan="2">No se compra</td></tr>`;
+      }
       const input = (key, label) => `<input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4"
         aria-label="${label} — ${escapeHtml(sku.name)}" data-segment="${s.segment}" data-sku="${sku.id}" data-key="${key}" value="${c[key] ?? ''}">`;
-      return `<tr><td>${escapeHtml(sku.name)}</td><td class="num">${input('p', 'Cajas puestas')}</td><td class="num">${input('f', 'Cajas que faltaron')}</td></tr>`;
+      return `<tr><td>${escapeHtml(sku.name)}</td><td class="num">${input('p', 'Cajas puestas')}</td><td class="num">${input('f', 'Cajas para ordenar')}</td></tr>`;
     }).join('');
     return `<div class="cajas-section">
       <div class="cajas-section-head"><strong>${SEGMENT_LABELS_NEW[s.segment]}</strong></div>
-      <table class="cajas-table"><thead><tr><th scope="col">SKU</th><th scope="col" class="num">Puestas</th><th scope="col" class="num">Faltaron</th></tr></thead><tbody>${rows}</tbody></table>
+      <table class="cajas-table"><thead><tr><th scope="col">SKU</th><th scope="col" class="num">Puestas</th><th scope="col" class="num">Para ordenar</th></tr></thead><tbody>${rows}</tbody></table>
     </div>`;
   }).join('');
   el.innerHTML = `
@@ -2144,9 +2150,9 @@ function formatRate(rate) {
 function cajasBar(p, f, max, label) {
   if (!max || p + f === 0) return `<div class="cajas-bar is-empty" aria-hidden="true"></div>`;
   const pct = v => `${(v / max) * 100}%`;
-  return `<div class="cajas-bar" role="img" aria-label="${escapeHtml(label)}: ${p} puestas, ${f} faltaron">
+  return `<div class="cajas-bar" role="img" aria-label="${escapeHtml(label)}: ${p} puestas, ${f} para ordenar">
     ${p ? `<span class="cajas-seg cajas-seg-p" style="width:${pct(p)}" title="${p} cajas puestas"></span>` : ''}
-    ${f ? `<span class="cajas-seg cajas-seg-f" style="width:${pct(f)}" title="${f} cajas que faltaron"></span>` : ''}
+    ${f ? `<span class="cajas-seg cajas-seg-f" style="width:${pct(f)}" title="${f} cajas para ordenar"></span>` : ''}
   </div>`;
 }
 
@@ -2177,7 +2183,7 @@ function renderCajasStores() {
         </div>
         <div class="cajas-store-nums">
           <span><b>${r.cajas_puestas}</b> puestas</span>
-          <span><b>${r.cajas_faltaron}</b> faltaron</span>
+          <span><b>${r.cajas_faltaron}</b> para ordenar</span>
           <span class="cajas-rate">${formatRate(r.placement_completion_rate)}</span>
         </div>
         ${cajasBar(r.cajas_puestas, r.cajas_faltaron, max, r.label || '')}
@@ -2205,7 +2211,7 @@ async function loadCajasStoreDetail(storeId) {
     const visits = [...byVisit.rows].sort((a, b) => (b.last_visit_at || '').localeCompare(a.last_visit_at || ''));
     el.innerHTML = `
       <table class="cajas-table">
-        <thead><tr><th scope="col">SKU</th><th scope="col" class="num">Puestas</th><th scope="col" class="num">Faltaron</th><th scope="col" class="num">% col.</th></tr></thead>
+        <thead><tr><th scope="col">SKU</th><th scope="col" class="num">Puestas</th><th scope="col" class="num">Para ordenar</th><th scope="col" class="num">% col.</th></tr></thead>
         <tbody>${skus.map(s => `<tr>
           <td>${escapeHtml(s.label || 'SKU ' + s.key)}</td>
           <td class="num">${s.cajas_puestas}</td>
@@ -2215,7 +2221,7 @@ async function loadCajasStoreDetail(storeId) {
       <div class="cajas-visits">
         <strong>Visitas</strong>
         ${visits.map(v => `<button type="button" class="cajas-visit-link" onclick="openDashboardVisit(${v.key})">
-          ${formatPrDate(v.last_visit_at, { dateStyle: 'medium', timeStyle: 'short' })} · ${v.cajas_puestas} puestas · ${v.cajas_faltaron} faltaron →</button>`).join('')}
+          ${formatPrDate(v.last_visit_at, { dateStyle: 'medium', timeStyle: 'short' })} · ${v.cajas_puestas} puestas · ${v.cajas_faltaron} para ordenar →</button>`).join('')}
       </div>`;
   } catch (err) {
     if (el.isConnected) el.innerHTML = `<p class="meta">No se pudieron cargar los SKUs: ${escapeHtml(err.message)}</p>`;
@@ -2919,12 +2925,12 @@ function renderDetalleReport(records) {
   for (const r of records) {
     if (!visits.has(r.visit_id)) visits.set(r.visit_id, { first: r, rows: [], p: 0, f: 0 });
     const v = visits.get(r.visit_id);
-    v.rows.push(r); v.p += r.cajas_puestas; v.f += r.cajas_faltaron;
+    v.rows.push(r); v.p += r.cajas_puestas || 0; v.f += r.cajas_faltaron || 0;
   }
-  const totP = records.reduce((t, r) => t + r.cajas_puestas, 0);
-  const totF = records.reduce((t, r) => t + r.cajas_faltaron, 0);
+  const totP = records.reduce((t, r) => t + (r.cajas_puestas || 0), 0);
+  const totF = records.reduce((t, r) => t + (r.cajas_faltaron || 0), 0);
   summary.innerHTML = `<span><b>${visits.size}</b> visitas</span><span><b>${records.length}</b> filas (SKU × visita)</span>
-    <span><b class="skr-p">${totP}</b> puestas</span><span><b class="skr-f">${totF}</b> faltaron</span>
+    <span><b class="skr-p">${totP}</b> puestas</span><span><b class="skr-f">${totF}</b> para ordenar</span>
     ${records.length > DETALLE_SCREEN_LIMIT ? `<span class="detalle-note">Mostrando ${DETALLE_SCREEN_LIMIT} filas; la descarga incluye todas.</span>` : ''}`;
   document.getElementById('detalle-download').disabled = records.length === 0;
 
@@ -2944,7 +2950,7 @@ function renderDetalleReport(records) {
       <span>${start.date} · ${start.time}–${end.time}</span>
       <span class="detalle-time">Tiempo total en tienda: <b>${r.minutes_in_store !== null ? formatMinutes(r.minutes_in_store) + ' h' : 'sin foto de tienda'}</b></span>
       <span>${escapeHtml(r.merchandiser_name || '')}</span>
-      <span><b class="skr-p">${v.p}</b> puestas · <b class="skr-f">${v.f}</b> faltaron</span>
+      <span><b class="skr-p">${v.p}</b> puestas · <b class="skr-f">${v.f}</b> para ordenar</span>
       <button type="button" class="detalle-open" onclick="showVisitDetail(${r.visit_id})">Ver visita →</button>
     </th></tr>`);
     for (const row of v.rows) {
@@ -2952,8 +2958,10 @@ function renderDetalleReport(records) {
       html.push(`<tr>
         <td>${escapeHtml(SEGMENT_LABELS_NEW[row.section_id] || row.section_id || '')}</td>
         <td>${escapeHtml(row.sku_name || '')}${row.corrected_by_admin ? ' <span class="detalle-tag">corregido</span>' : ''}</td>
-        <td class="num">${row.cajas_puestas}</td>
-        <td class="num ${row.cajas_faltaron ? 'skr-f' : ''}">${row.cajas_faltaron}</td>
+        ${row.no_se_compra
+          ? '<td class="num detalle-nsc" colspan="2">No se compra</td>'
+          : `<td class="num">${row.cajas_puestas}</td>
+        <td class="num ${row.cajas_faltaron ? 'skr-f' : ''}">${row.cajas_faltaron}</td>`}
         <td>${prParts(row.foto_antes_at).time || '—'}</td>
         <td>${prParts(row.foto_despues_at).time || '—'}</td>
       </tr>`);
@@ -2976,9 +2984,10 @@ function downloadDetalleCsv() {
     ['Mercaderista', r => r.merchandiser_name],
     ['Sección', r => SEGMENT_LABELS_NEW[r.section_id] || r.section_id],
     ['Código SKU', r => r.sku_code], ['SKU', r => r.sku_name],
-    ['Cajas puestas', r => r.cajas_puestas], ['Cajas que faltaron', r => r.cajas_faltaron],
+    ['No se compra', r => (r.no_se_compra ? 'Sí' : 'No')],
+    ['Cajas puestas', r => r.cajas_puestas ?? ''], ['Cajas para ordenar', r => r.cajas_faltaron ?? ''],
     ['Hora conteo puestas', r => prParts(r.cajas_puestas_at).time],
-    ['Hora conteo faltaron', r => prParts(r.cajas_faltaron_at).time],
+    ['Hora conteo para ordenar', r => prParts(r.cajas_faltaron_at).time],
     ['Hora foto antes', r => prParts(r.foto_antes_at).time],
     ['Hora foto después', r => prParts(r.foto_despues_at).time],
     ['Corregido por admin', r => (r.corrected_by_admin ? 'Sí' : 'No')],
@@ -5220,6 +5229,7 @@ async function updateSegmentStatuses() {
 
   try {
     const summaries = await getSkuReportSummary();
+    workflowState.segmentSummaries = Object.fromEntries(summaries.map(s => [s.segment, s]));
     for (const summary of summaries) {
       const card = document.querySelector(`.segment-card[data-segment="${summary.segment}"]`);
       const tab = document.querySelector(`.segment-tab[data-segment="${summary.segment}"]`);
@@ -5229,7 +5239,10 @@ async function updateSegmentStatuses() {
       if (!card || !applicable) continue;
 
       card.dataset.status = summary.status;
-      const progress = summary.status === 'en_progreso' ? ` · ${summary.skus_complete} de ${summary.skus_total}` : '';
+      const progress = summary.status !== 'en_progreso' ? ''
+        : summary.skus_pending_photo > 0
+          ? ` · fotos antes ${summary.skus_total - summary.skus_pending_photo} de ${summary.skus_total}`
+          : ` · ${summary.skus_complete} de ${summary.skus_total}`;
       document.getElementById(`segment-status-${summary.segment}`).textContent =
         SEGMENT_STATUS_LABELS[summary.status] + progress;
       card.setAttribute('aria-label',
@@ -5263,9 +5276,11 @@ async function enterSegment(segment) {
   updateSegmentTabStatuses();
 
   if (!skuReport.bySegment[segment]) {
+    document.getElementById('skr-gate').innerHTML = '';
+    document.getElementById('skr-pairs').innerHTML = '';
     document.getElementById('skr-list').innerHTML = '<p class="skr-empty">Cargando SKUs…</p>';
     try {
-      skuReport.bySegment[segment] = await loadSkuReport(segment);
+      await ensureSkuReport(segment);
     } catch (err) {
       if (workflowState.currentSegment === segment) {
         document.getElementById('skr-list').innerHTML =
@@ -5275,6 +5290,15 @@ async function enterSegment(segment) {
     }
   }
   if (workflowState.currentSegment === segment) renderSkuReport();
+}
+
+// Tapping a section card: if its SKUs still need fotos antes, open the camera right away.
+// The camera must open inside the tap itself (browsers block it after any waiting).
+function openSegment(segment) {
+  const summary = workflowState.segmentSummaries?.[segment];
+  const needsPhotos = summary ? summary.skus_pending_photo > 0 : false;
+  enterSegment(segment);
+  if (needsPhotos) startPhotoPair();
 }
 
 async function switchSegment(segment) {
@@ -6488,7 +6512,7 @@ function backToSegmentWork() {
 }
 
 // ══════════════════════════════════════════════════════════════════════════
-// ═══ SEGMENT SKU REPORT (cajas puestas / cajas que faltaron + fotos) ═════
+// ═══ SEGMENT SKU REPORT (cajas puestas / cajas para ordenar + fotos) ═════
 // ══════════════════════════════════════════════════════════════════════════
 
 let skuReport = { filter: 'all', query: '', bySegment: {} };
@@ -6520,9 +6544,31 @@ async function loadSkuReport(segment, visitId = visitState.visitId) {
     skus: data.skus,
     editable: data.editable,
     counts: Object.fromEntries(data.skus.map(s => [s.id, { p: s.cajas_puestas, f: s.cajas_faltaron }])),
+    notBought: new Set(data.skus.filter(s => s.no_se_compra).map(s => s.id)),
     pairs: data.pairs,
     dirty: false,
   };
+}
+
+// The section's report, loading it if needed (shared by the camera that opens on entering a section).
+function ensureSkuReport(segment) {
+  if (skuReport.bySegment[segment]) return Promise.resolve(skuReport.bySegment[segment]);
+  skuReport.loading = skuReport.loading || {};
+  if (!skuReport.loading[segment]) {
+    skuReport.loading[segment] = loadSkuReport(segment)
+      .then(report => { skuReport.bySegment[segment] = report; return report; })
+      .finally(() => { delete skuReport.loading[segment]; });
+  }
+  return skuReport.loading[segment];
+}
+
+function isNotBought(report, skuId) {
+  return report.notBought.has(skuId);
+}
+
+// Photo gate: before any counting, every SKU needs a foto antes (a góndola) or a "No se compra" mark.
+function unclassifiedSkus(report) {
+  return report.skus.filter(s => !isNotBought(report, s.id) && !pairOfSku(report, s.id));
 }
 
 function isSkuRegistered(c) {
@@ -6536,6 +6582,7 @@ function pairOfSku(report, skuId) {
 
 // What a SKU still needs before its section can be completed.
 function skuMissingSteps(report, skuId) {
+  if (isNotBought(report, skuId)) return [];
   const missing = [];
   const pair = pairOfSku(report, skuId);
   if (!isSkuRegistered(report.counts[skuId])) missing.push('conteo');
@@ -6551,6 +6598,7 @@ function isSkuComplete(report, skuId) {
 function skuReportItems(report) {
   return report.skus.map(sku => {
     const c = report.counts[sku.id];
+    if (isNotBought(report, sku.id)) return { sku_id: sku.id, cajas_puestas: null, cajas_faltaron: null };
     return { sku_id: sku.id, cajas_puestas: c.p, cajas_faltaron: c.f };
   });
 }
@@ -6689,7 +6737,7 @@ function renderSkuReport() {
   document.getElementById('skr-touched').textContent = `${nComplete} de ${report.skus.length} SKUs completos`;
   document.getElementById('btn-completar-seccion').classList.toggle('is-ready', nPending === 0);
   document.getElementById('skr-foot-p').textContent = `${totP} puestas`;
-  document.getElementById('skr-foot-f').textContent = `${totF} faltaron`;
+  document.getElementById('skr-foot-f').textContent = `${totF} para ordenar`;
   document.getElementById('skr-chip-all').setAttribute('aria-pressed', String(skuReport.filter === 'all'));
   document.getElementById('skr-chip-missing').setAttribute('aria-pressed', String(skuReport.filter === 'missing'));
   document.getElementById('skr-chip-pending').setAttribute('aria-pressed', String(skuReport.filter === 'pending'));
@@ -6701,16 +6749,26 @@ function renderSkuReport() {
   const visible = report.skus.filter(sku =>
     (skuReport.filter === 'all' || skuReport.filterIds?.has(sku.id)) && skuMatchesQuery(sku, query));
 
-  renderPhotoPairs(report);
   const listEl = document.getElementById('skr-list');
   const focusKey = document.activeElement?.dataset?.focusKey;
+
+  // Gate: until every SKU has a foto antes or "No se compra", show only the photo step.
+  const pendingPhoto = unclassifiedSkus(report);
+  skuReport.gated = pendingPhoto.length > 0;
+  renderPhotoPairs(report);
+  document.querySelector('.skr').classList.toggle('is-gated', skuReport.gated);
+  renderPhotoGate(report, pendingPhoto);
+  if (skuReport.gated) {
+    listEl.innerHTML = '';
+    return;
+  }
 
   if (report.skus.length === 0) {
     listEl.innerHTML = `<p class="skr-empty">Esta tienda no tiene SKUs aprobados en ${escapeHtml(SEGMENT_LABELS_NEW[workflowState.currentSegment])}. Apruébelos en la pestaña SKUs.</p>`;
   } else if (visible.length === 0) {
     const emptyMsg = query ? 'Ningún SKU coincide con la búsqueda.'
       : skuReport.filter === 'pending' ? 'Todos los SKUs están completos.'
-      : 'Ningún SKU tiene cajas faltantes.';
+      : 'Ningún SKU tiene cajas para ordenar.';
     listEl.innerHTML = `<p class="skr-empty">${emptyMsg}</p>`;
   } else {
     listEl.innerHTML = visible.map(sku => renderSkuCard(sku, report)).join('');
@@ -6719,10 +6777,61 @@ function renderSkuReport() {
   if (focusKey) listEl.querySelector(`[data-focus-key="${focusKey}"]`)?.focus();
 }
 
+function renderPhotoGate(report, pendingPhoto) {
+  const el = document.getElementById('skr-gate');
+  if (!pendingPhoto.length) { el.innerHTML = ''; return; }
+  const total = report.skus.length;
+  const done = total - pendingPhoto.length;
+  const state = sku => {
+    if (isNotBought(report, sku.id)) {
+      return `<span class="skr-gate-state is-muted">No se compra</span>
+        <button type="button" class="skr-btn-ghost" onclick="setNoSeCompra(${sku.id}, false)">Deshacer</button>`;
+    }
+    const pair = pairOfSku(report, sku.id);
+    if (pair) return `<span class="skr-gate-state is-done">✓ Góndola ${pair.number}</span>`;
+    return `<span class="skr-gate-state is-pending">Sin foto antes</span>
+      <button type="button" class="skr-btn-ghost" onclick="setNoSeCompra(${sku.id}, true)"
+        aria-label="Marcar ${escapeHtml(sku.name)}: aprobado pero la tienda no lo compra">No se compra</button>`;
+  };
+  // Pending SKUs first
+  const ordered = [...pendingPhoto, ...report.skus.filter(s => !pendingPhoto.includes(s))];
+  el.innerHTML = `
+    <section class="skr-gate-card" aria-labelledby="skr-gate-title">
+      <div class="skr-gate-step">Paso 1 de 2 · Fotos antes</div>
+      <h3 id="skr-gate-title">Tome la foto antes de cada producto</h3>
+      <p>Antes de trabajar, fotografíe la góndola y marque qué SKUs aparecen. Si un SKU está aprobado pero la tienda
+        no lo está comprando, márquelo <b>No se compra</b>. Las cajas se registran cuando todos los SKUs estén listos.</p>
+      <div class="skr-gate-progress" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}"
+        aria-label="SKUs listos"><span style="width:${total ? (done / total) * 100 : 0}%"></span></div>
+      <div class="skr-gate-count"><b>${done} de ${total}</b> SKUs listos · faltan ${pendingPhoto.length}</div>
+      <button type="button" class="skr-save is-ready skr-gate-cta" onclick="startPhotoPair()">${SKR_ICON_CAMERA} Tomar foto antes</button>
+    </section>
+    <ul class="skr-gate-list">${ordered.map(sku => `
+      <li class="skr-gate-item">
+        <div class="skr-gate-sku"><span class="skr-check-name">${escapeHtml(sku.name)}</span>
+          <span class="skr-check-code">SKU ${escapeHtml(skuCode(sku))}</span></div>
+        <div class="skr-gate-actions">${state(sku)}</div>
+      </li>`).join('')}
+    </ul>`;
+}
+
 function renderSkuCard(sku, report) {
   const c = report.counts[sku.id];
   const name = escapeHtml(sku.name);
   const pack = escapeHtml([sku.brand, sku.category].filter(Boolean).join(' · '));
+  if (isNotBought(report, sku.id)) {
+    return `
+    <section class="skr-card is-not-bought" aria-label="${name}: no se compra">
+      <div class="skr-card-top">
+        <div class="skr-card-id">
+          <div class="skr-code">SKU ${escapeHtml(skuCode(sku))}</div>
+          <div class="skr-name">${name}</div>
+          <div class="skr-pending-label">Aprobado, pero la tienda no lo compra</div>
+        </div>
+        <button type="button" class="skr-zero" onclick="setNoSeCompra(${sku.id}, false)">Deshacer</button>
+      </div>
+    </section>`;
+  }
   const registered = isSkuRegistered(c);
   const missing = registered && c.f > 0;
   const todo = skuMissingSteps(report, sku.id);
@@ -6741,8 +6850,8 @@ function renderSkuCard(sku, report) {
 
   const status = registered
     ? (todo.length ? '<div class="skr-badge skr-badge-todo">Faltan fotos</div>'
-      : missing ? '<div class="skr-badge">Faltante</div>' : '<div class="skr-badge skr-badge-ok">✓ Completo</div>')
-    : `<button class="skr-zero" data-focus-key="${sku.id}-zero" onclick="registerSkuZero(${sku.id})" aria-label="Registrar ${name} sin trabajo: 0 puestas y 0 faltaron">✓ 0 / 0</button>`;
+      : missing ? '<div class="skr-badge">Para ordenar</div>' : '<div class="skr-badge skr-badge-ok">✓ Completo</div>')
+    : `<button class="skr-zero" data-focus-key="${sku.id}-zero" onclick="registerSkuZero(${sku.id})" aria-label="Registrar ${name} sin trabajo: 0 puestas y 0 para ordenar">✓ 0 / 0</button>`;
 
   const pair = pairOfSku(report, sku.id);
   const photoRow = !pair
@@ -6767,7 +6876,7 @@ function renderSkuCard(sku, report) {
       </div>
       <div class="skr-steppers">
         ${stepper('p', 'Cajas puestas', 'Restar caja puesta', 'Sumar caja puesta')}
-        ${stepper('f', 'Cajas que faltaron', 'Restar caja faltante', 'Sumar caja faltante')}
+        ${stepper('f', 'Cajas para ordenar', 'Restar caja para ordenar', 'Sumar caja para ordenar')}
       </div>
       <div class="skr-photos">${photoRow}</div>
     </section>`;
@@ -6880,15 +6989,16 @@ function renderPhotoPairs(report) {
   const thumb = (photo, label) => photo
     ? `<button type="button" class="skr-pair-photo" onclick="openPhotoViewer('${escapeHtml(photo.url)}', this.querySelector('span').textContent)"><img src="${escapeHtml(photo.url)}" alt="${label}"><span>${label}</span></button>`
     : `<div class="skr-pair-photo is-empty"><span>${label}</span></div>`;
-  const unassigned = report.skus.filter(s => !pairOfSku(report, s.id)).length;
+  const unassigned = unclassifiedSkus(report).length;
+  if (!report.pairs.length) { el.innerHTML = ''; return; }
 
   el.innerHTML = `
     <div class="skr-pairs-head">
       <div>
         <div class="skr-pairs-title">Fotos de góndola</div>
-        <div class="skr-pairs-sub">${unassigned ? `${unassigned} SKU${unassigned === 1 ? '' : 's'} sin góndola` : 'Todos los SKUs están en una góndola'}</div>
+        <div class="skr-pairs-sub">${unassigned ? `${unassigned} SKU${unassigned === 1 ? '' : 's'} sin foto antes` : 'Después de trabajar, tome la foto después de cada góndola'}</div>
       </div>
-      ${unassigned ? `<button class="skr-cam needs-photo" onclick="startPhotoPair()">${SKR_ICON_CAMERA}<span>Foto antes</span></button>` : ''}
+      ${unassigned && !unclassifiedSkus(report).length ? `<button class="skr-cam needs-photo" onclick="startPhotoPair()">${SKR_ICON_CAMERA}<span>Foto antes</span></button>` : ''}
     </div>
     ${report.pairs.map(pair => `
       <section class="skr-pair ${pair.despues ? 'is-done' : ''}" id="pair-${pair.group_id}">
@@ -6903,7 +7013,7 @@ function renderPhotoPairs(report) {
             ? `<p class="skr-pair-hint">SKUs bloqueados porque ya hay foto después. Para cambiarlos, elimine la foto después.</p>
                <button class="skr-btn-ghost" onclick="takeFotoDespues('${pair.group_id}')">Repetir foto después</button>
                <button class="skr-btn-ghost" onclick="deleteFotoDespues('${pair.group_id}')">Eliminar foto después</button>`
-            : `<button class="skr-save is-ready" onclick="takeFotoDespues('${pair.group_id}')">${SKR_ICON_CAMERA} Tomar foto después</button>
+            : `${skuReport.gated ? '' : `<button class="skr-save is-ready" onclick="takeFotoDespues('${pair.group_id}')">${SKR_ICON_CAMERA} Tomar foto después</button>`}
                <button class="skr-btn-ghost" onclick="editPairSkus('${pair.group_id}')">Cambiar SKUs</button>
                <button class="skr-btn-ghost" onclick="retakeFotoAntes('${pair.group_id}')">Repetir foto antes</button>`}
           <button class="skr-btn-ghost is-danger" onclick="deletePhotoPair('${pair.group_id}')">Eliminar góndola</button>
@@ -6946,10 +7056,40 @@ function scrollToPair(groupId) {
 }
 
 function startPhotoPair(skuId = null) {
-  pickCameraPhoto(file => openPhotoSheet({
-    mode: 'new', file, url: URL.createObjectURL(file), originSkuId: skuId,
-    selected: new Set(skuId ? [skuId] : []),
-  }));
+  const segment = workflowState.currentSegment;
+  pickCameraPhoto(async file => {
+    try {
+      await ensureSkuReport(segment);
+    } catch (err) {
+      toast('No se pudieron cargar los SKUs: ' + err.message);
+      return;
+    }
+    if (workflowState.currentSegment !== segment) return;
+    openPhotoSheet({
+      mode: 'new', file, url: URL.createObjectURL(file), originSkuId: skuId,
+      selected: new Set(skuId ? [skuId] : []),
+    });
+  });
+}
+
+async function setNoSeCompra(skuId, value) {
+  const report = currentSkuReport();
+  const segment = workflowState.currentSegment;
+  try {
+    await apiPut(`/visits/${visitState.visitId}/sku-report/no-se-compra`, { segment, sku_id: skuId, no_se_compra: value });
+  } catch (err) {
+    toast('Error: ' + err.message, 4500);
+    return;
+  }
+  if (value) {
+    report.notBought.add(skuId);
+    report.counts[skuId] = { p: null, f: null };
+  } else {
+    report.notBought.delete(skuId);
+  }
+  const wasGated = skuReport.gated;
+  renderSkuReport();
+  if (wasGated && !skuReport.gated) toast('¡Fotos antes completas! Ahora registre las cajas.', 4000);
 }
 
 function editPairSkus(groupId) {
@@ -7007,7 +7147,9 @@ async function deletePhotoPair(groupId) {
 
 function openPhotoSheet(sheet) {
   const report = currentSkuReport();
-  const otherPair = id => report.pairs.find(p => p.group_id !== sheet.groupId && p.sku_ids.includes(id));
+  const otherPair = id => isNotBought(report, id)
+    ? { number: null }
+    : report.pairs.find(p => p.group_id !== sheet.groupId && p.sku_ids.includes(id));
   // The SKU the photo was taken for first, then free SKUs, then SKUs already in another góndola.
   sheet.order = [
     ...report.skus.filter(s => sheet.selected.has(s.id)),
@@ -7017,7 +7159,7 @@ function openPhotoSheet(sheet) {
   photoSheet = sheet;
   const free = report.skus.filter(s => !otherPair(s.id)).length;
   document.getElementById('skr-sheet-progress').textContent =
-    `${report.skus.length - free} de ${report.skus.length} SKUs ya están en otra góndola · ${free} disponibles`;
+    `${report.skus.length - free} de ${report.skus.length} SKUs ya están en otra góndola o no se compran · ${free} disponibles`;
 
   document.getElementById('skr-sheet-title').textContent =
     sheet.mode === 'new' ? 'Foto antes: ¿qué SKUs aparecen?' : 'Cambiar SKUs de la góndola';
@@ -7033,7 +7175,8 @@ function openPhotoSheet(sheet) {
           <span class="skr-check-code">SKU ${escapeHtml(skuCode(sku))}${sku.id === sheet.originSkuId ? ' · Tomada para este SKU' : ''}</span>
         </span>
         ${taken
-          ? `<span class="skr-photo-tag has-photo">📷 En Góndola ${taken.number}</span>`
+          ? (taken.number === null ? '<span class="skr-photo-tag">No se compra</span>'
+            : `<span class="skr-photo-tag has-photo">📷 En Góndola ${taken.number}</span>`)
           : '<span class="skr-photo-tag">Sin foto</span>'}
       </label>
     </li>`;
@@ -7082,8 +7225,13 @@ async function confirmPhotoSheet() {
     const formData = pairPhotoForm(sheet.file);
     formData.append('segment', workflowState.currentSegment);
     formData.append('sku_ids', skuIds.join(','));
+    const wasGated = skuReport.gated;
     pair = await pairRequest('', { method: 'POST', body: formData }, '');
-    if (pair) toast(`Góndola ${pair.number} creada · ahora trabaje y tome la foto después`, 4000);
+    if (pair) {
+      const left = unclassifiedSkus(currentSkuReport()).length;
+      toast(left ? `Góndola ${pair.number} creada · faltan ${left} SKU${left === 1 ? '' : 's'} sin foto antes`
+        : wasGated ? '¡Fotos antes completas! Ahora registre las cajas.' : `Góndola ${pair.number} creada`, 4000);
+    }
   }
   if (pair) closePhotoSheet();
   else if (photoSheet === sheet) updatePhotoSheetConfirm();

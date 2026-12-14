@@ -4546,3 +4546,34 @@ button.skr-pair-photo { width: 100%; padding: 0; border: none; cursor: pointer; 
 .detalle-open { border: none; background: none; color: var(--primary); font: inherit; font-weight: 600; cursor: pointer; padding: 0; }
 .detalle-tag { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: #FFF4EC; color: #A8400F; }
 .detalle-time b { font-weight: 800; }
+
+/* Photo gate: "Paso 1 · Fotos antes" before any counting */
+.skr.is-gated .skr-totals, .skr.is-gated .skr-chips, .skr.is-gated .skr-footer { display: none; }
+.skr-gate { padding: 0 16px; }
+.skr-gate:empty { display: none; }
+.skr-gate-card {
+  background: #fff; border: 1px solid var(--skr-line); border-radius: 16px; padding: 16px;
+  display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px;
+}
+.skr-gate-step { font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--skr-blue); }
+.skr-gate-card h3 { margin: 0; font-size: 18px; font-weight: 800; }
+.skr-gate-card p { margin: 0; font-size: 14px; color: var(--skr-ink-2); line-height: 1.4; }
+.skr-gate-progress { height: 8px; border-radius: 999px; background: var(--skr-blue-soft); overflow: hidden; }
+.skr-gate-progress span { display: block; height: 100%; background: var(--skr-blue); border-radius: 999px; transition: width .2s; }
+.skr-gate-count { font-size: 13px; color: var(--skr-ink-2); }
+.skr-gate-cta { display: flex; align-items: center; justify-content: center; gap: 8px; height: 52px; font-size: 16px; }
+.skr-gate-list { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.skr-gate-item {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+  background: #fff; border: 1px solid var(--skr-line); border-radius: 12px; padding: 10px 12px;
+}
+.skr-gate-sku { display: flex; flex-direction: column; min-width: 0; flex: 1 1 160px; }
+.skr-gate-actions { display: flex; align-items: center; gap: 8px; }
+.skr-gate-actions .skr-btn-ghost { height: auto; min-height: 40px; padding: 0 12px; font-size: 13px; }
+.skr-gate-state { font-size: 12px; font-weight: 700; padding: 4px 8px; border-radius: 999px; white-space: nowrap; }
+.skr-gate-state.is-pending { color: var(--skr-orange); background: var(--skr-orange-soft); }
+.skr-gate-state.is-done { color: #2E5A2A; background: #E8F0E6; }
+.skr-gate-state.is-muted { color: var(--skr-ink-2); background: #EEEDE8; }
+.skr-card.is-not-bought { background: #F7F6F2; border-style: solid; }
+.skr-card.is-not-bought .skr-name { color: var(--skr-ink-2); }
+.detalle-nsc { color: var(--text-secondary); font-style: italic; }
