@@ -6763,6 +6763,7 @@ function renderSkuReport() {
     return;
   }
 
+  const visibleIds = new Set(visible.map(s => s.id));
   if (report.skus.length === 0) {
     listEl.innerHTML = `<p class="skr-empty">Esta tienda no tiene SKUs aprobados en ${escapeHtml(SEGMENT_LABELS_NEW[workflowState.currentSegment])}. Apruébelos en la pestaña SKUs.</p>`;
   } else if (visible.length === 0) {
@@ -6771,7 +6772,14 @@ function renderSkuReport() {
       : 'Ningún SKU tiene cajas para ordenar.';
     listEl.innerHTML = `<p class="skr-empty">${emptyMsg}</p>`;
   } else {
-    listEl.innerHTML = visible.map(sku => renderSkuCard(sku, report)).join('');
+    const notBought = visible.filter(s => isNotBought(report, s.id));
+    listEl.innerHTML = report.pairs.map(pair => renderGondola(pair, report, visibleIds)).join('') +
+      (notBought.length ? `
+        <section class="gnd gnd-nsc" aria-label="No se compra">
+          <div class="gnd-head"><div><div class="gnd-title">No se compra</div>
+            <div class="gnd-sub">Aprobados, pero la tienda no los compra</div></div></div>
+          <div class="gnd-skus">${notBought.map(sku => renderSkuCard(sku, report)).join('')}</div>
+        </section>` : '');
   }
 
   if (focusKey) listEl.querySelector(`[data-focus-key="${focusKey}"]`)?.focus();
@@ -6782,37 +6790,74 @@ function renderPhotoGate(report, pendingPhoto) {
   if (!pendingPhoto.length) { el.innerHTML = ''; return; }
   const total = report.skus.length;
   const done = total - pendingPhoto.length;
-  const state = sku => {
-    if (isNotBought(report, sku.id)) {
-      return `<span class="skr-gate-state is-muted">No se compra</span>
-        <button type="button" class="skr-btn-ghost" onclick="setNoSeCompra(${sku.id}, false)">Deshacer</button>`;
-    }
-    const pair = pairOfSku(report, sku.id);
-    if (pair) return `<span class="skr-gate-state is-done">✓ Góndola ${pair.number}</span>`;
-    return `<span class="skr-gate-state is-pending">Sin foto antes</span>
-      <button type="button" class="skr-btn-ghost" onclick="setNoSeCompra(${sku.id}, true)"
-        aria-label="Marcar ${escapeHtml(sku.name)}: aprobado pero la tienda no lo compra">No se compra</button>`;
-  };
-  // Pending SKUs first
-  const ordered = [...pendingPhoto, ...report.skus.filter(s => !pendingPhoto.includes(s))];
+  const nsc = report.skus.filter(s => isNotBought(report, s.id)).length;
   el.innerHTML = `
     <section class="skr-gate-card" aria-labelledby="skr-gate-title">
       <div class="skr-gate-step">Paso 1 de 2 · Fotos antes</div>
-      <h3 id="skr-gate-title">Tome la foto antes de cada producto</h3>
-      <p>Antes de trabajar, fotografíe la góndola y marque qué SKUs aparecen. Si un SKU está aprobado pero la tienda
-        no lo está comprando, márquelo <b>No se compra</b>. Las cajas se registran cuando todos los SKUs estén listos.</p>
+      <h3 id="skr-gate-title">Fotografíe cada góndola antes de trabajar</h3>
+      <p>Tome una foto y marque los SKUs que aparecen en ella. Si un SKU está aprobado pero la tienda no lo compra,
+        márquelo <b>No se compra</b> en la misma lista. Repita hasta cubrir todos los SKUs.</p>
       <div class="skr-gate-progress" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}"
         aria-label="SKUs listos"><span style="width:${total ? (done / total) * 100 : 0}%"></span></div>
-      <div class="skr-gate-count"><b>${done} de ${total}</b> SKUs listos · faltan ${pendingPhoto.length}</div>
+      <div class="skr-gate-count"><b>${done} de ${total}</b> SKUs listos${nsc ? ` · ${nsc} no se compra${nsc === 1 ? '' : 'n'}` : ''}</div>
       <button type="button" class="skr-save is-ready skr-gate-cta" onclick="startPhotoPair()">${SKR_ICON_CAMERA} Tomar foto antes</button>
+      <div class="skr-gate-left"><b>Faltan ${pendingPhoto.length}:</b> ${pendingPhoto.map(s => escapeHtml(s.name)).join(' · ')}</div>
     </section>
-    <ul class="skr-gate-list">${ordered.map(sku => `
+    ${report.pairs.length ? `<ul class="skr-gate-list">${report.pairs.map(pair => `
       <li class="skr-gate-item">
-        <div class="skr-gate-sku"><span class="skr-check-name">${escapeHtml(sku.name)}</span>
-          <span class="skr-check-code">SKU ${escapeHtml(skuCode(sku))}</span></div>
-        <div class="skr-gate-actions">${state(sku)}</div>
-      </li>`).join('')}
-    </ul>`;
+        <div class="skr-gate-sku"><span class="skr-check-name">Góndola ${pair.number}</span>
+          <span class="skr-check-code">${pair.sku_ids.length} SKU${pair.sku_ids.length === 1 ? '' : 's'}</span></div>
+        <div class="skr-gate-actions">
+          <button type="button" class="skr-btn-ghost" onclick="editPairSkus('${pair.group_id}')">Cambiar SKUs</button>
+          <button type="button" class="skr-btn-ghost is-danger" onclick="deletePhotoPair('${pair.group_id}')">Eliminar</button>
+        </div>
+      </li>`).join('')}</ul>` : ''}`;
+}
+
+// A góndola: its before/after photos and the box counts of the SKUs it covers, all in one place.
+function renderGondola(pair, report, visibleIds) {
+  const skus = pair.sku_ids.map(id => report.skus.find(s => s.id === id)).filter(Boolean);
+  const shown = skus.filter(s => visibleIds.has(s.id));
+  if (!shown.length) return '';
+  const counted = skus.filter(s => isSkuRegistered(report.counts[s.id])).length;
+  const allCounted = counted === skus.length;
+  const done = allCounted && pair.despues;
+  const thumb = (photo, label) => photo
+    ? `<button type="button" class="gnd-photo" onclick="openPhotoViewer('${escapeHtml(photo.url)}', '${label} · Góndola ${pair.number}')"><img src="${escapeHtml(photo.url)}" alt="${label}"><span>${label}</span></button>`
+    : `<div class="gnd-photo is-empty"><span>${label}</span></div>`;
+  const status = done ? '✓ Completa'
+    : !allCounted ? `Cajas: ${counted} de ${skus.length}`
+    : 'Falta foto después';
+  const options = pair.despues
+    ? `<button class="skr-btn-ghost" onclick="takeFotoDespues('${pair.group_id}')">Repetir foto después</button>
+       <button class="skr-btn-ghost" onclick="deleteFotoDespues('${pair.group_id}')">Eliminar foto después</button>
+       <p class="skr-pair-hint">Para cambiar los SKUs, primero elimine la foto después.</p>`
+    : `<button class="skr-btn-ghost" onclick="editPairSkus('${pair.group_id}')">Cambiar SKUs</button>
+       <button class="skr-btn-ghost" onclick="retakeFotoAntes('${pair.group_id}')">Repetir foto antes</button>`;
+  return `
+    <section class="gnd ${done ? 'is-done' : ''}" id="pair-${pair.group_id}" aria-label="Góndola ${pair.number}">
+      <div class="gnd-head">
+        <div>
+          <div class="gnd-title">Góndola ${pair.number}</div>
+          <div class="gnd-sub">${skus.length} SKU${skus.length === 1 ? '' : 's'} · <span class="gnd-status">${status}</span></div>
+        </div>
+        <div class="gnd-photos">${thumb(pair.antes, 'Antes')}${thumb(pair.despues, 'Después')}</div>
+      </div>
+      <div class="gnd-skus">${shown.map(sku => renderSkuCard(sku, report)).join('')}</div>
+      <div class="gnd-foot">
+        ${pair.despues ? '' : `
+          <button type="button" class="skr-save is-ready gnd-despues" ${allCounted ? '' : 'disabled'} onclick="takeFotoDespues('${pair.group_id}')">
+            ${SKR_ICON_CAMERA} Tomar foto después</button>
+          ${allCounted ? '' : '<p class="skr-pair-hint">Registre las cajas de todos los SKUs de esta góndola para tomar la foto después.</p>'}`}
+        <details class="gnd-more">
+          <summary>Más opciones</summary>
+          <div class="gnd-more-actions">
+            ${options}
+            <button class="skr-btn-ghost is-danger" onclick="deletePhotoPair('${pair.group_id}')">Eliminar góndola</button>
+          </div>
+        </details>
+      </div>
+    </section>`;
 }
 
 function renderSkuCard(sku, report) {
@@ -6834,7 +6879,6 @@ function renderSkuCard(sku, report) {
   }
   const registered = isSkuRegistered(c);
   const missing = registered && c.f > 0;
-  const todo = skuMissingSteps(report, sku.id);
 
   // Unregistered SKUs show a grey 0 placeholder; tapping +/− or typing registers both counts.
   const stepper = (key, label, decLabel, incLabel) => `
@@ -6849,28 +6893,17 @@ function renderSkuCard(sku, report) {
     </div>`;
 
   const status = registered
-    ? (todo.length ? '<div class="skr-badge skr-badge-todo">Faltan fotos</div>'
-      : missing ? '<div class="skr-badge">Para ordenar</div>' : '<div class="skr-badge skr-badge-ok">✓ Completo</div>')
+    ? (missing ? '<div class="skr-badge">Para ordenar</div>' : '<div class="skr-badge skr-badge-ok">✓ Registrado</div>')
     : `<button class="skr-zero" data-focus-key="${sku.id}-zero" onclick="registerSkuZero(${sku.id})" aria-label="Registrar ${name} sin trabajo: 0 puestas y 0 para ordenar">✓ 0 / 0</button>`;
 
-  const pair = pairOfSku(report, sku.id);
-  const photoRow = !pair
-    ? `<button class="skr-cam needs-photo" data-focus-key="${sku.id}-cam" onclick="startPhotoPair(${sku.id})">
-         ${SKR_ICON_CAMERA}<span>Foto antes</span></button>
-       <span class="skr-photo-state">Sin góndola</span>`
-    : !pair.despues
-      ? `<button class="skr-cam needs-photo" data-focus-key="${sku.id}-cam" onclick="takeFotoDespues('${pair.group_id}')">
-           ${SKR_ICON_CAMERA}<span>Foto después</span></button>
-         <button class="skr-photo-state is-link" onclick="scrollToPair('${pair.group_id}')">Góndola ${pair.number} · falta foto después</button>`
-      : `<button class="skr-photo-state is-done" onclick="scrollToPair('${pair.group_id}')">✓ Góndola ${pair.number} · antes y después</button>`;
   return `
-    <section class="skr-card ${missing ? 'is-missing' : ''} ${registered ? 'is-registered' : 'is-pending'} ${todo.length ? '' : 'is-complete'}" aria-label="${name}">
+    <section class="skr-card ${missing ? 'is-missing' : ''} ${registered ? 'is-registered' : 'is-pending'}" aria-label="${name}">
       <div class="skr-card-top">
         <div class="skr-card-id">
           <div class="skr-code">SKU ${escapeHtml(skuCode(sku))}</div>
           <div class="skr-name">${name}</div>
           ${pack ? `<div class="skr-pack">${pack}</div>` : ''}
-          ${todo.length ? `<div class="skr-pending-label">Falta: ${todo.join(', ')}</div>` : ''}
+          ${registered ? '' : '<div class="skr-pending-label">Falta registrar cajas</div>'}
         </div>
         ${status}
       </div>
@@ -6878,7 +6911,6 @@ function renderSkuCard(sku, report) {
         ${stepper('p', 'Cajas puestas', 'Restar caja puesta', 'Sumar caja puesta')}
         ${stepper('f', 'Cajas para ordenar', 'Restar caja para ordenar', 'Sumar caja para ordenar')}
       </div>
-      <div class="skr-photos">${photoRow}</div>
     </section>`;
 }
 
@@ -6983,42 +7015,9 @@ function upsertPair(report, pair) {
   if (i >= 0) report.pairs[i] = pair; else report.pairs.push(pair);
 }
 
-function renderPhotoPairs(report) {
-  const el = document.getElementById('skr-pairs');
-  const skuName = id => report.skus.find(s => s.id === id)?.name || `SKU ${id}`;
-  const thumb = (photo, label) => photo
-    ? `<button type="button" class="skr-pair-photo" onclick="openPhotoViewer('${escapeHtml(photo.url)}', this.querySelector('span').textContent)"><img src="${escapeHtml(photo.url)}" alt="${label}"><span>${label}</span></button>`
-    : `<div class="skr-pair-photo is-empty"><span>${label}</span></div>`;
-  const unassigned = unclassifiedSkus(report).length;
-  if (!report.pairs.length) { el.innerHTML = ''; return; }
-
-  el.innerHTML = `
-    <div class="skr-pairs-head">
-      <div>
-        <div class="skr-pairs-title">Fotos de góndola</div>
-        <div class="skr-pairs-sub">${unassigned ? `${unassigned} SKU${unassigned === 1 ? '' : 's'} sin foto antes` : 'Después de trabajar, tome la foto después de cada góndola'}</div>
-      </div>
-      ${unassigned && !unclassifiedSkus(report).length ? `<button class="skr-cam needs-photo" onclick="startPhotoPair()">${SKR_ICON_CAMERA}<span>Foto antes</span></button>` : ''}
-    </div>
-    ${report.pairs.map(pair => `
-      <section class="skr-pair ${pair.despues ? 'is-done' : ''}" id="pair-${pair.group_id}">
-        <div class="skr-pair-head">
-          <strong>Góndola ${pair.number}</strong>
-          <span>${pair.despues ? '✓ Completa' : 'Falta foto después'}</span>
-        </div>
-        <div class="skr-pair-photos">${thumb(pair.antes, 'Antes')}${thumb(pair.despues, 'Después')}</div>
-        <div class="skr-pair-skus">${pair.sku_ids.map(id => escapeHtml(skuName(id))).join(' · ')}</div>
-        <div class="skr-pair-actions">
-          ${pair.despues
-            ? `<p class="skr-pair-hint">SKUs bloqueados porque ya hay foto después. Para cambiarlos, elimine la foto después.</p>
-               <button class="skr-btn-ghost" onclick="takeFotoDespues('${pair.group_id}')">Repetir foto después</button>
-               <button class="skr-btn-ghost" onclick="deleteFotoDespues('${pair.group_id}')">Eliminar foto después</button>`
-            : `${skuReport.gated ? '' : `<button class="skr-save is-ready" onclick="takeFotoDespues('${pair.group_id}')">${SKR_ICON_CAMERA} Tomar foto después</button>`}
-               <button class="skr-btn-ghost" onclick="editPairSkus('${pair.group_id}')">Cambiar SKUs</button>
-               <button class="skr-btn-ghost" onclick="retakeFotoAntes('${pair.group_id}')">Repetir foto antes</button>`}
-          <button class="skr-btn-ghost is-danger" onclick="deletePhotoPair('${pair.group_id}')">Eliminar góndola</button>
-        </div>
-      </section>`).join('')}`;
+function renderPhotoPairs() {
+  // Góndolas are rendered as containers in the SKU list (renderGondola); nothing on the side.
+  document.getElementById('skr-pairs').innerHTML = '';
 }
 
 // Full-screen photo viewer with a close button (opening the image as its own page
@@ -7059,6 +7058,7 @@ function startPhotoPair(skuId = null) {
   const segment = workflowState.currentSegment;
   pickCameraPhoto(async file => {
     try {
+      await skuReport.pendingSave;  // the previous photo's selections must be saved first
       await ensureSkuReport(segment);
     } catch (err) {
       toast('No se pudieron cargar los SKUs: ' + err.message);
@@ -7068,6 +7068,7 @@ function startPhotoPair(skuId = null) {
     openPhotoSheet({
       mode: 'new', file, url: URL.createObjectURL(file), originSkuId: skuId,
       selected: new Set(skuId ? [skuId] : []),
+      noSeCompra: new Set(currentSkuReport().notBought),
     });
   });
 }
@@ -7145,46 +7146,57 @@ async function deletePhotoPair(groupId) {
   }
 }
 
+// The SKU list shown after a foto antes (mode 'new') or to change a góndola's SKUs (mode 'edit').
+// In 'new' mode each free SKU can be ticked as "in this photo" or marked "No se compra".
 function openPhotoSheet(sheet) {
   const report = currentSkuReport();
-  const otherPair = id => isNotBought(report, id)
-    ? { number: null }
-    : report.pairs.find(p => p.group_id !== sheet.groupId && p.sku_ids.includes(id));
-  // The SKU the photo was taken for first, then free SKUs, then SKUs already in another góndola.
-  sheet.order = [
-    ...report.skus.filter(s => sheet.selected.has(s.id)),
-    ...report.skus.filter(s => !sheet.selected.has(s.id) && !otherPair(s.id)),
-    ...report.skus.filter(s => !sheet.selected.has(s.id) && otherPair(s.id)),
-  ];
+  const inOtherPair = id => report.pairs.find(p => p.group_id !== sheet.groupId && p.sku_ids.includes(id));
+  const nscLocked = id => sheet.mode === 'edit' && isNotBought(report, id);
+  const rank = sku => sheet.selected.has(sku.id) ? 0
+    : inOtherPair(sku.id) ? 3
+    : (sheet.noSeCompra?.has(sku.id) || nscLocked(sku.id)) ? 2 : 1;
+  sheet.order = [...report.skus].sort((a, b) => rank(a) - rank(b));
+  sheet.inOtherPair = inOtherPair;
   photoSheet = sheet;
-  const free = report.skus.filter(s => !otherPair(s.id)).length;
-  document.getElementById('skr-sheet-progress').textContent =
-    `${report.skus.length - free} de ${report.skus.length} SKUs ya están en otra góndola o no se compran · ${free} disponibles`;
 
   document.getElementById('skr-sheet-title').textContent =
     sheet.mode === 'new' ? 'Foto antes: ¿qué SKUs aparecen?' : 'Cambiar SKUs de la góndola';
+  document.querySelector('#skr-photo-sheet .skr-sheet-hint').textContent = sheet.mode === 'new'
+    ? 'Marque los productos que se ven en la foto. Si un SKU está aprobado pero la tienda no lo compra, toque "No se compra".'
+    : 'Marque los productos de esta góndola.';
   document.getElementById('skr-sheet-photo').src = sheet.url;
-  document.getElementById('skr-sheet-list').innerHTML = sheet.order.map(sku => {
-    const taken = otherPair(sku.id);
-    return `
-    <li>
-      <label class="skr-check ${taken ? 'is-taken' : ''}">
-        <input type="checkbox" ${sheet.selected.has(sku.id) ? 'checked' : ''} ${taken ? 'disabled' : ''} onchange="togglePhotoSheetSku(${sku.id}, this.checked)">
-        <span class="skr-check-text">
-          <span class="skr-check-name">${escapeHtml(sku.name)}</span>
-          <span class="skr-check-code">SKU ${escapeHtml(skuCode(sku))}${sku.id === sheet.originSkuId ? ' · Tomada para este SKU' : ''}</span>
-        </span>
-        ${taken
-          ? (taken.number === null ? '<span class="skr-photo-tag">No se compra</span>'
-            : `<span class="skr-photo-tag has-photo">📷 En Góndola ${taken.number}</span>`)
-          : '<span class="skr-photo-tag">Sin foto</span>'}
-      </label>
-    </li>`;
-  }).join('');
-
-  updatePhotoSheetConfirm();
+  renderPhotoSheetList();
   document.getElementById('skr-photo-sheet').hidden = false;
   document.body.classList.add('skr-sheet-open');
+}
+
+function renderPhotoSheetList() {
+  const sheet = photoSheet;
+  const report = currentSkuReport();
+  document.getElementById('skr-sheet-list').innerHTML = sheet.order.map(sku => {
+    const other = sheet.inOtherPair(sku.id);
+    const nsc = sheet.mode === 'new' ? sheet.noSeCompra.has(sku.id) : isNotBought(report, sku.id);
+    const locked = other || (nsc && sheet.mode === 'edit');
+    const tag = other ? `<span class="skr-photo-tag has-photo">📷 Góndola ${other.number}</span>`
+      : sheet.mode === 'edit' && nsc ? '<span class="skr-photo-tag">No se compra</span>'
+      : sheet.mode === 'new' ? `<button type="button" class="skr-nsc ${nsc ? 'is-on' : ''}" aria-pressed="${nsc}"
+          onclick="togglePhotoSheetNsc(${sku.id})">No se compra</button>` : '';
+    return `
+    <li>
+      <div class="skr-check ${locked ? 'is-taken' : ''} ${nsc && !other ? 'is-nsc' : ''}">
+        <label class="skr-check-main">
+          <input type="checkbox" ${sheet.selected.has(sku.id) ? 'checked' : ''} ${locked || nsc ? 'disabled' : ''}
+            onchange="togglePhotoSheetSku(${sku.id}, this.checked)">
+          <span class="skr-check-text">
+            <span class="skr-check-name">${escapeHtml(sku.name)}</span>
+            <span class="skr-check-code">SKU ${escapeHtml(skuCode(sku))}</span>
+          </span>
+        </label>
+        ${tag}
+      </div>
+    </li>`;
+  }).join('');
+  updatePhotoSheetConfirm();
 }
 
 function togglePhotoSheetSku(skuId, checked) {
@@ -7193,13 +7205,41 @@ function togglePhotoSheetSku(skuId, checked) {
   updatePhotoSheetConfirm();
 }
 
+function togglePhotoSheetNsc(skuId) {
+  const set = photoSheet.noSeCompra;
+  if (set.has(skuId)) set.delete(skuId);
+  else { set.add(skuId); photoSheet.selected.delete(skuId); }
+  renderPhotoSheetList();
+}
+
+// SKUs still without a góndola or "No se compra" once this sheet's choices are saved.
+function photoSheetRemaining() {
+  const report = currentSkuReport();
+  return report.skus.filter(s => !photoSheet.inOtherPair(s.id) && !photoSheet.selected.has(s.id)
+    && !photoSheet.noSeCompra.has(s.id)).length;
+}
+
 function updatePhotoSheetConfirm() {
   const btn = document.getElementById('skr-sheet-confirm');
+  const progress = document.getElementById('skr-sheet-progress');
   const n = photoSheet.selected.size;
-  btn.textContent = photoSheet.mode === 'new'
-    ? `Guardar foto antes (${n} SKU${n === 1 ? '' : 's'})`
-    : `Guardar (${n} SKU${n === 1 ? '' : 's'})`;
-  btn.disabled = n === 0;
+  if (photoSheet.mode === 'edit') {
+    btn.textContent = `Guardar (${n} SKU${n === 1 ? '' : 's'})`;
+    btn.disabled = n === 0;
+    progress.textContent = '';
+    return;
+  }
+  const left = photoSheetRemaining();
+  const nscChanged = !sameSet(photoSheet.noSeCompra, currentSkuReport().notBought);
+  progress.textContent = left
+    ? `En esta foto: ${n} · Quedan ${left} SKU${left === 1 ? '' : 's'} para la próxima foto`
+    : `En esta foto: ${n} · Todos los SKUs quedan listos`;
+  btn.textContent = left ? `Siguiente foto (quedan ${left}) →` : 'Listo · registrar cajas';
+  btn.disabled = n === 0 && !nscChanged && left > 0;
+}
+
+function sameSet(a, b) {
+  return a.size === b.size && [...a].every(x => b.has(x));
 }
 
 function closePhotoSheet() {
@@ -7209,30 +7249,61 @@ function closePhotoSheet() {
   document.body.classList.remove('skr-sheet-open');
 }
 
+// Saves the photo's góndola and any "No se compra" changes. Returns true on success.
+async function savePhotoSheetChoices(sheet, segment) {
+  const report = skuReport.bySegment[segment];
+  const base = `/visits/${visitState.visitId}`;
+  try {
+    for (const id of report.skus.map(s => s.id)) {
+      const want = sheet.noSeCompra.has(id);
+      if (want !== report.notBought.has(id)) {
+        await apiPut(`${base}/sku-report/no-se-compra`, { segment, sku_id: id, no_se_compra: want });
+        if (want) { report.notBought.add(id); report.counts[id] = { p: null, f: null }; }
+        else report.notBought.delete(id);
+      }
+    }
+    if (sheet.selected.size) {
+      const formData = pairPhotoForm(sheet.file);
+      formData.append('segment', segment);
+      formData.append('sku_ids', [...sheet.selected].join(','));
+      upsertPair(report, await api(`${base}/photo-pairs`, { method: 'POST', body: formData }));
+    }
+    return true;
+  } catch (err) {
+    toast('No se pudo guardar la foto: ' + err.message, 5000);
+    return false;
+  } finally {
+    if (workflowState.currentSegment === segment) renderSkuReport();
+  }
+}
+
 async function confirmPhotoSheet() {
   const sheet = photoSheet;
-  const skuIds = [...sheet.selected];
   const btn = document.getElementById('skr-sheet-confirm');
-  btn.disabled = true;
-  btn.textContent = sheet.mode === 'new' ? 'Subiendo…' : 'Guardando…';
 
-  let pair;
   if (sheet.mode === 'edit') {
-    pair = await pairRequest(`/${sheet.groupId}`, {
-      method: 'PUT', body: JSON.stringify({ sku_ids: skuIds }),
+    btn.disabled = true;
+    btn.textContent = 'Guardando…';
+    const pair = await pairRequest(`/${sheet.groupId}`, {
+      method: 'PUT', body: JSON.stringify({ sku_ids: [...sheet.selected] }),
     }, 'SKUs de la góndola actualizados');
-  } else {
-    const formData = pairPhotoForm(sheet.file);
-    formData.append('segment', workflowState.currentSegment);
-    formData.append('sku_ids', skuIds.join(','));
-    const wasGated = skuReport.gated;
-    pair = await pairRequest('', { method: 'POST', body: formData }, '');
-    if (pair) {
-      const left = unclassifiedSkus(currentSkuReport()).length;
-      toast(left ? `Góndola ${pair.number} creada · faltan ${left} SKU${left === 1 ? '' : 's'} sin foto antes`
-        : wasGated ? '¡Fotos antes completas! Ahora registre las cajas.' : `Góndola ${pair.number} creada`, 4000);
-    }
+    if (pair) closePhotoSheet();
+    else if (photoSheet === sheet) updatePhotoSheetConfirm();
+    return;
   }
-  if (pair) closePhotoSheet();
-  else if (photoSheet === sheet) updatePhotoSheetConfirm();
+
+  const segment = workflowState.currentSegment;
+  const left = photoSheetRemaining();
+  const url = sheet.url;
+  photoSheet = null;  // keep the photo file until it's uploaded
+  document.getElementById('skr-photo-sheet').hidden = true;
+  document.body.classList.remove('skr-sheet-open');
+  skuReport.pendingSave = savePhotoSheetChoices(sheet, segment).finally(() => URL.revokeObjectURL(url));
+
+  if (left > 0) {
+    // Still SKUs to cover: straight back to the camera (it must open within this tap).
+    startPhotoPair();
+    return;
+  }
+  if (await skuReport.pendingSave) toast('¡Fotos antes completas! Ahora registre las cajas.', 4000);
 }
