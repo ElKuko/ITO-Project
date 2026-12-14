@@ -314,15 +314,6 @@ def _segment_photos(db: Session, visit_id: int, segment: str):
     )
 
 
-def _approved_skus(db: Session, store_id: int, segment: str):
-    return db.query(SKU).join(StoreSKUApproval).filter(
-        StoreSKUApproval.store_id == store_id,
-        StoreSKUApproval.quarter == _current_quarter(),
-        SKU.section == segment,
-        SKU.is_active == True,
-    ).order_by(SKU.name).all()
-
-
 @router.get("/{visit_id}/sku-report")
 def get_sku_report(
     visit_id: int,
@@ -334,7 +325,13 @@ def get_sku_report(
     _check_segment(segment)
     visit = _get_own_visit(db, visit_id, current_user)
 
-    skus = _approved_skus(db, visit.store_id, segment)
+    skus = db.query(SKU).join(StoreSKUApproval).filter(
+        StoreSKUApproval.store_id == visit.store_id,
+        StoreSKUApproval.quarter == _current_quarter(),
+        SKU.section == segment,
+        SKU.is_active == True,
+    ).order_by(SKU.name).all()
+
     counts = {a.sku_id: a for a in _report_actions(db, visit_id, segment).all()}
     photos = _segment_photos(db, visit_id, segment).options(joinedload(VisitPhoto.sku_links)).all()
 
@@ -345,7 +342,6 @@ def get_sku_report(
                 **SKUOut.model_validate(s).model_dump(),
                 "cajas_puestas": (counts[s.id].cajas_puestas or 0) if s.id in counts else 0,
                 "cajas_faltaron": (counts[s.id].cajas_faltaron or 0) if s.id in counts else 0,
-                "no_se_compra": bool(counts[s.id].no_se_compra) if s.id in counts else False,
             }
             for s in skus
         ],
@@ -363,7 +359,7 @@ def save_sku_report(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Replace a segment's box counts, "no se compra" marks and photo-to-SKU links with the given report."""
+    """Replace a segment's box counts and photo-to-SKU links with the given report."""
     _check_segment(req.segment)
     visit = _get_own_visit(db, visit_id, current_user)
     if visit.status == "submitted":
@@ -381,14 +377,13 @@ def save_sku_report(
     for item in req.items:
         puestas = max(0, item.cajas_puestas)
         faltaron = max(0, item.cajas_faltaron)
-        if puestas or faltaron or item.no_se_compra:
+        if puestas or faltaron:
             db.add(VisitSKUAction(
                 visit_id=visit_id,
                 sku_id=item.sku_id,
                 segment=req.segment,
                 cajas_puestas=puestas,
                 cajas_faltaron=faltaron,
-                no_se_compra=item.no_se_compra,
             ))
 
     segment_photo_ids = {p.id for p in _segment_photos(db, visit_id, req.segment).all()}
@@ -408,28 +403,17 @@ def get_sku_report_summary(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Per-segment totals of the box report, plus photo-gate progress.
-
-    A SKU is "covered" once it appears in a segment photo or is marked as not bought by the store;
-    box counting opens only when every approved SKU of the segment is covered.
-    """
-    visit = _get_own_visit(db, visit_id, current_user)
+    """Per-segment totals of the box report."""
+    _get_own_visit(db, visit_id, current_user)
     summary = []
     for segment in SEGMENTS:
         actions = _report_actions(db, visit_id, segment).all()
-        approved_ids = {s.id for s in _approved_skus(db, visit.store_id, segment)}
-        photos = _segment_photos(db, visit_id, segment).options(joinedload(VisitPhoto.sku_links)).all()
-        not_bought = {a.sku_id for a in actions if a.no_se_compra}
-        in_photo = {link.sku_id for p in photos for link in p.sku_links}
         summary.append({
             "segment": segment,
-            "skus_total": len(approved_ids),
-            "skus_covered": len(approved_ids & (in_photo | not_bought)),
-            "skus_reported": sum(1 for a in actions if a.cajas_puestas or a.cajas_faltaron),
-            "no_se_compra": len(not_bought),
+            "skus_reported": len(actions),
             "cajas_puestas": sum(a.cajas_puestas or 0 for a in actions),
             "cajas_faltaron": sum(a.cajas_faltaron or 0 for a in actions),
-            "photos": len(photos),
+            "photos": _segment_photos(db, visit_id, segment).count(),
         })
     return summary
 
