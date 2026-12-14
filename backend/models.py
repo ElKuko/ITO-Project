@@ -139,6 +139,10 @@ class StoreVisit(Base):
 
     notes = Column(Text, nullable=True)
     status = Column(String(20), default="submitted")  # in_progress (draft) | submitted | reviewed
+    # Seller communication after submission: none (nothing to order) | pending | done.
+    # A submitted visit is "finalizada" once this is none or done.
+    communication_status = Column(String(20), nullable=True)
+    finalized_at = Column(DateTime, nullable=True)
     flags = Column(Text, nullable=True)  # JSON: missing photos, GPS issues, etc.
 
     store = relationship("Store", back_populates="visits")
@@ -419,3 +423,55 @@ class ImageAnnotation(Base):
     photo = relationship("VisitPhoto")
     visit = relationship("StoreVisit")
     creator = relationship("User")
+
+
+class Seller(Base):
+    """A distributor's sales representative who receives replenishment requests."""
+    __tablename__ = "sellers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(100), nullable=False)
+    phone = Column(String(30), nullable=False)
+    distributor = Column(String(100), nullable=True)
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+    assignments = relationship("SellerAssignment", back_populates="seller", cascade="all, delete-orphan")
+
+
+class SellerAssignment(Base):
+    """Which seller handles a SKU at a store. Empty store/SKU means "any": the most
+    specific match wins (store+SKU, then store, then SKU, then the default for all)."""
+    __tablename__ = "seller_assignments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    seller_id = Column(Integer, ForeignKey("sellers.id"), nullable=False)
+    store_id = Column(Integer, ForeignKey("stores.id"), nullable=True)
+    sku_id = Column(Integer, ForeignKey("skus.id"), nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+    seller = relationship("Seller", back_populates="assignments")
+
+
+class SellerMessage(Base):
+    """The replenishment request generated for one seller on a submitted visit, kept exactly
+    as generated, with when it was opened and the evidence that it was sent. seller_id is
+    null for SKUs that had no seller assigned (no evidence needed; flagged for admins)."""
+    __tablename__ = "seller_messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    visit_id = Column(Integer, ForeignKey("store_visits.id"), nullable=False, index=True)
+    seller_id = Column(Integer, ForeignKey("sellers.id"), nullable=True)
+    seller_name = Column(String(100), nullable=True)
+    seller_phone = Column(String(30), nullable=True)
+    distributor = Column(String(100), nullable=True)
+    items = Column(Text, nullable=False)  # JSON: [{sku_id, sku_code, sku_name, segment, cajas}]
+    total_cajas = Column(Integer, nullable=False)
+    message_text = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    opened_at = Column(DateTime, nullable=True)
+    opened_channel = Column(String(20), nullable=True)  # whatsapp | sms | copy
+    evidence_photo_id = Column(Integer, ForeignKey("visit_photos.id"), nullable=True)
+    evidence_at = Column(DateTime, nullable=True)
+
+    evidence_photo = relationship("VisitPhoto")

@@ -10,7 +10,7 @@
   <title>Ito Merchandising</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="/css/style.css?v=20261214c">
+  <link rel="stylesheet" href="/css/style.css?v=20261214e">
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
 </head>
@@ -72,6 +72,7 @@
 
         <!-- Step 0: Store Selection (before starting) -->
         <div id="visit-step-0" class="visit-step active">
+          <div id="pending-comm-card"></div>
           <div class="card route-progress-card" id="todays-route-card">
             <!-- Search bar -->
             <div class="search-container" style="margin-bottom: 16px;">
@@ -248,6 +249,12 @@
               </div>
             </div>
           </div>
+        </div>
+
+        <!-- After submission: send replenishment messages to sellers + evidence -->
+        <div id="visit-step-6" class="visit-step">
+          <div id="comm-screen"></div>
+          <input type="file" accept="image/*" id="comm-evidence-input" style="display:none">
         </div>
 
         <!-- Step 3 (indicator): Completar visita -->
@@ -445,6 +452,7 @@
           <button class="admin-tab" data-admin-tab="skus" onclick="showAdminTab('skus')">SKUs</button>
           <button class="admin-tab" data-admin-tab="stores" onclick="showAdminTab('stores')">Tiendas</button>
           <button class="admin-tab" data-admin-tab="routes" onclick="showAdminTab('routes')">Rutas</button>
+          <button class="admin-tab" data-admin-tab="sellers" onclick="showAdminTab('sellers')">Vendedores</button>
           <button class="admin-tab" data-admin-tab="reports" onclick="showAdminTab('reports')">Reportes</button>
         </div>
 
@@ -532,6 +540,36 @@
                 </tr>
               </thead>
               <tbody id="admin-routes-table"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Admin: Sellers -->
+        <div id="admin-tab-sellers" class="admin-panel">
+          <div class="admin-header">
+            <h3>Vendedores</h3>
+          </div>
+          <p class="meta" style="margin:0 0 16px;">Al enviar una visita, cada vendedor recibe un mensaje con las cajas para ordenar de sus SKUs.
+            Por ahora, marque un vendedor como <b>"Aplica a todas las tiendas y SKUs"</b>.</p>
+          <form class="seller-form card" id="seller-form" onsubmit="saveSeller(event)">
+            <h4 id="seller-form-title" style="margin:0 0 10px;">Nuevo vendedor</h4>
+            <input type="hidden" id="seller-id">
+            <div class="seller-form-grid">
+              <label>Nombre <input type="text" id="seller-name" required autocomplete="off"></label>
+              <label>Teléfono (WhatsApp) <input type="tel" id="seller-phone" required placeholder="787-555-0101" autocomplete="off"></label>
+              <label>Distribuidor <input type="text" id="seller-distributor" placeholder="Opcional" autocomplete="off"></label>
+            </div>
+            <label class="seller-check"><input type="checkbox" id="seller-all"> Aplica a todas las tiendas y SKUs</label>
+            <div style="display:flex; gap:8px; margin-top:10px;">
+              <button type="submit" class="btn btn-primary" id="seller-save">Agregar vendedor</button>
+              <button type="button" class="btn btn-outline" id="seller-cancel" onclick="resetSellerForm()" hidden>Cancelar</button>
+            </div>
+          </form>
+          <div id="seller-warning" class="seller-warning" hidden></div>
+          <div class="table-wrapper">
+            <table>
+              <thead><tr><th>Nombre</th><th>Teléfono</th><th>Distribuidor</th><th>Asignación</th><th></th></tr></thead>
+              <tbody id="sellers-table"></tbody>
             </table>
           </div>
         </div>
@@ -932,8 +970,8 @@
     </div>
   </div>
 
-  <script src="/js/api.js?v=20261214c"></script>
-  <script src="/js/app.js?v=20261214c"></script>
+  <script src="/js/api.js?v=20261214e"></script>
+  <script src="/js/app.js?v=20261214e"></script>
   <script>
     // Register service worker for PWA
     if ('serviceWorker' in navigator) {

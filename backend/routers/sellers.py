@@ -1,0 +1,277 @@
+"""Sellers and seller communication.
+
+After a visit is submitted, the SKUs with "cajas para ordenar" > 0 are grouped by the
+seller responsible for them at that store, and one Spanish message is generated per
+seller. The merchandiser sends each message (WhatsApp, SMS or copy) and uploads a
+screenshot as evidence; the visit is finalized once every seller has evidence.
+"""
+
+import json
+import os
+import uuid
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from sqlalchemy.orm import Session
+
+from ..auth import get_current_user, require_admin
+from ..database import get_db
+from ..models import (
+    Seller, SellerAssignment, SellerMessage, StoreVisit, User, VisitPhoto, VisitSKUAction,
+)
+from ..schemas import OpenedIn, SellerIn
+from ..storage import storage
+from ..timeutil import to_pr
+
+router = APIRouter(prefix="/api/sellers", tags=["sellers"])
+visit_router = APIRouter(prefix="/api/visits", tags=["seller-communication"])
+
+MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+          "septiembre", "octubre", "noviembre", "diciembre")
+
+
+# ── Admin: sellers ────────────────────────────────────────────────────────
+
+def _seller_out(seller: Seller) -> dict:
+    return {
+        "id": seller.id,
+        "name": seller.name,
+        "phone": seller.phone,
+        "distributor": seller.distributor,
+        "applies_to_all": any(a.store_id is None and a.sku_id is None for a in seller.assignments),
+        "assignments": len(seller.assignments),
+    }
+
+
+def _set_applies_to_all(db: Session, seller: Seller, value: bool):
+    default = next((a for a in seller.assignments if a.store_id is None and a.sku_id is None), None)
+    if value and not default:
+        # Only one default for all stores and SKUs: it moves to this seller
+        db.query(SellerAssignment).filter(
+            SellerAssignment.store_id == None, SellerAssignment.sku_id == None
+        ).delete(synchronize_session=False)
+        seller.assignments.append(SellerAssignment())
+    elif not value and default:
+        seller.assignments.remove(default)
+
+
+@router.get("/")
+def list_sellers(db: Session = Depends(get_db), _=Depends(require_admin)):
+    sellers = db.query(Seller).filter(Seller.is_active == True).order_by(Seller.name).all()
+    return [_seller_out(s) for s in sellers]
+
+
+@router.post("/")
+def create_seller(req: SellerIn, db: Session = Depends(get_db), _=Depends(require_admin)):
+    if not req.name.strip() or not _phone_digits(req.phone):
+        raise HTTPException(status_code=400, detail="Nombre y teléfono son requeridos")
+    seller = Seller(name=req.name.strip(), phone=req.phone.strip(), distributor=(req.distributor or "").strip() or None)
+    db.add(seller)
+    db.flush()
+    _set_applies_to_all(db, seller, req.applies_to_all)
+    db.commit()
+    db.refresh(seller)
+    return _seller_out(seller)
+
+
+@router.put("/{seller_id}")
+def update_seller(seller_id: int, req: SellerIn, db: Session = Depends(get_db), _=Depends(require_admin)):
+    seller = db.query(Seller).filter(Seller.id == seller_id, Seller.is_active == True).first()
+    if not seller:
+        raise HTTPException(status_code=404, detail="Vendedor no encontrado")
+    if not req.name.strip() or not _phone_digits(req.phone):
+        raise HTTPException(status_code=400, detail="Nombre y teléfono son requeridos")
+    seller.name, seller.phone = req.name.strip(), req.phone.strip()
+    seller.distributor = (req.distributor or "").strip() or None
+    _set_applies_to_all(db, seller, req.applies_to_all)
+    db.commit()
+    db.refresh(seller)
+    return _seller_out(seller)
+
+
+@router.delete("/{seller_id}")
+def delete_seller(seller_id: int, db: Session = Depends(get_db), _=Depends(require_admin)):
+    """Deactivates the seller (past messages keep their name and phone) and drops their assignments."""
+    seller = db.query(Seller).filter(Seller.id == seller_id).first()
+    if not seller:
+        raise HTTPException(status_code=404, detail="Vendedor no encontrado")
+    seller.is_active = False
+    seller.assignments.clear()
+    db.commit()
+    return {"detail": "Vendedor eliminado"}
+
+
+# ── Message generation ───────────────────────────────────────────────────
+
+def _phone_digits(phone: str) -> str:
+    return "".join(ch for ch in (phone or "") if ch.isdigit())
+
+
+def _resolve_sellers(db: Session, store_id: int) -> dict:
+    """{(store_id|None, sku_id|None): Seller} for the assignments that can apply at this store."""
+    rows = db.query(SellerAssignment).join(Seller).filter(
+        Seller.is_active == True,
+        (SellerAssignment.store_id == store_id) | (SellerAssignment.store_id == None),
+    ).all()
+    return {(a.store_id, a.sku_id): a.seller for a in rows}
+
+
+def _seller_for(assignments: dict, store_id: int, sku_id: int):
+    for key in ((store_id, sku_id), (store_id, None), (None, sku_id), (None, None)):
+        if key in assignments:
+            return assignments[key]
+    return None
+
+
+def _message_text(visit: StoreVisit, merchandiser: str, items: list[dict], total: int) -> str:
+    when = to_pr(visit.end_time or datetime.utcnow())
+    lines = "\n".join(f"- {i['sku_code'] or i['sku_id']} – {i['sku_name']}: {i['cajas']} caja{'s' if i['cajas'] != 1 else ''}"
+                      for i in items)
+    store = visit.store.name if visit.store else f"Tienda {visit.store_id}"
+    return (
+        "Saludos,\n\n"
+        f"Durante la visita del {when.day} de {MONTHS[when.month - 1]} a {store}"
+        f"{f' ({merchandiser})' if merchandiser else ''} se identificó la necesidad de ordenar los siguientes productos:\n\n"
+        f"{lines}\n\n"
+        f"*Total: {total} cajas para ordenar.*\n\n"
+        "Esta solicitud no es una orden de compra.\nGracias."
+    )
+
+
+def generate_seller_messages(db: Session, visit: StoreVisit) -> str:
+    """Create the visit's seller messages (once) and set its communication status."""
+    if db.query(SellerMessage).filter(SellerMessage.visit_id == visit.id).count():
+        return visit.communication_status
+    actions = db.query(VisitSKUAction).filter(
+        VisitSKUAction.visit_id == visit.id,
+        VisitSKUAction.segment != None,
+        VisitSKUAction.work_item_id == None,
+        VisitSKUAction.cajas_faltaron > 0,
+    ).order_by(VisitSKUAction.segment, VisitSKUAction.sku_name).all()
+
+    assignments = _resolve_sellers(db, visit.store_id)
+    groups = {}  # seller id (None = sin vendedor) -> (seller, items)
+    for a in actions:  # one row per SKU per visit, so no duplicates across góndolas or sections
+        seller = _seller_for(assignments, visit.store_id, a.sku_id)
+        key = seller.id if seller else None
+        groups.setdefault(key, (seller, []))[1].append({
+            "sku_id": a.sku_id, "sku_code": a.sku_code, "sku_name": a.sku_name or (a.sku.name if a.sku else ""),
+            "segment": a.segment, "cajas": a.cajas_faltaron,
+        })
+
+    merchandiser = visit.user.full_name if visit.user else ""
+    for seller, items in groups.values():
+        total = sum(i["cajas"] for i in items)
+        db.add(SellerMessage(
+            visit_id=visit.id, seller_id=seller.id if seller else None,
+            seller_name=seller.name if seller else None, seller_phone=seller.phone if seller else None,
+            distributor=seller.distributor if seller else None,
+            items=json.dumps(items, ensure_ascii=False), total_cajas=total,
+            message_text=_message_text(visit, merchandiser, items, total) if seller else None,
+        ))
+    needs_evidence = any(seller for seller, _ in groups.values())
+    visit.communication_status = "pending" if needs_evidence else "none"
+    if not needs_evidence:
+        visit.finalized_at = visit.end_time or datetime.utcnow()
+    db.commit()
+    return visit.communication_status
+
+
+# ── Visit communication ───────────────────────────────────────────────────
+
+def _own_visit(db: Session, visit_id: int, user: User) -> StoreVisit:
+    visit = db.query(StoreVisit).filter(StoreVisit.id == visit_id).first()
+    if not visit:
+        raise HTTPException(status_code=404, detail="Visit not found")
+    if user.role == "merchandiser" and visit.user_id != user.id:
+        raise HTTPException(status_code=403, detail="Access denied")
+    return visit
+
+
+def _iso(dt):
+    return dt.isoformat() + "Z" if dt else None
+
+
+def _communication_out(db: Session, visit: StoreVisit) -> dict:
+    messages = db.query(SellerMessage).filter(SellerMessage.visit_id == visit.id).order_by(
+        SellerMessage.seller_id == None, SellerMessage.seller_name).all()
+    out = []
+    for m in messages:
+        out.append({
+            "id": m.id,
+            "seller_id": m.seller_id,
+            "seller_name": m.seller_name,
+            "seller_phone": m.seller_phone,
+            "phone_digits": _phone_digits(m.seller_phone) if m.seller_phone else None,
+            "distributor": m.distributor,
+            "items": json.loads(m.items),
+            "total_cajas": m.total_cajas,
+            "message_text": m.message_text,
+            "opened_at": _iso(m.opened_at),
+            "opened_channel": m.opened_channel,
+            "evidence_url": m.evidence_photo.file_path if m.evidence_photo else None,
+            "evidence_at": _iso(m.evidence_at),
+        })
+    sent = [m for m in out if m["seller_id"] is not None]
+    return {
+        "visit_id": visit.id,
+        "store_name": visit.store.name if visit.store else None,
+        "status": visit.communication_status,
+        "finalized_at": _iso(visit.finalized_at),
+        "messages": out,
+        "with_evidence": sum(1 for m in sent if m["evidence_url"]),
+        "required": len(sent),
+    }
+
+
+@visit_router.get("/{visit_id}/communication")
+def get_communication(visit_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    return _communication_out(db, _own_visit(db, visit_id, user))
+
+
+def _message(db: Session, visit: StoreVisit, message_id: int) -> SellerMessage:
+    m = db.query(SellerMessage).filter(SellerMessage.id == message_id, SellerMessage.visit_id == visit.id).first()
+    if not m or m.seller_id is None:
+        raise HTTPException(status_code=404, detail="Mensaje no encontrado")
+    return m
+
+
+@visit_router.post("/{visit_id}/communication/{message_id}/opened")
+def mark_opened(visit_id: int, message_id: int, req: OpenedIn,
+                db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Records that the merchandiser opened WhatsApp/SMS or copied the message.
+    Opening or copying is not proof of sending (that's the evidence)."""
+    visit = _own_visit(db, visit_id, user)
+    m = _message(db, visit, message_id)
+    m.opened_at, m.opened_channel = datetime.utcnow(), req.channel[:20]
+    db.commit()
+    return {"detail": "ok"}
+
+
+@visit_router.post("/{visit_id}/communication/{message_id}/evidence")
+async def upload_evidence(visit_id: int, message_id: int, file: UploadFile = File(...),
+                          db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Screenshot or photo showing the message was sent (from the photo library is fine).
+    Once every seller has evidence, the visit is finalized."""
+    visit = _own_visit(db, visit_id, user)
+    if visit.communication_status not in ("pending", "done"):
+        raise HTTPException(status_code=400, detail="Esta visita no tiene mensajes pendientes")
+    m = _message(db, visit, message_id)
+    ext = os.path.splitext(file.filename or "evidencia.jpg")[1] or ".jpg"
+    filename = f"{visit.id}_communication_evidence_{uuid.uuid4().hex}{ext}"
+    url = await storage.upload(await file.read(), filename, file.content_type or "image/jpeg")
+    photo = VisitPhoto(visit_id=visit.id, photo_type="communication_evidence", file_path=url,
+                       captured_at=datetime.utcnow())
+    db.add(photo)
+    db.flush()
+    m.evidence_photo_id, m.evidence_at = photo.id, datetime.utcnow()
+    db.flush()
+
+    pending = db.query(SellerMessage).filter(
+        SellerMessage.visit_id == visit.id, SellerMessage.seller_id != None,
+        SellerMessage.evidence_photo_id == None,
+    ).count()
+    if not pending and visit.communication_status == "pending":
+        visit.communication_status, visit.finalized_at = "done", datetime.utcnow()
+    db.commit()
+    return _communication_out(db, visit)

@@ -241,6 +241,7 @@ async function loadVisitPage() {
   } catch (err) {
     toast('Error cargando datos');
   }
+  loadPendingCommunication();
 
   // Check for saved progress
   const saved = getSavedVisitProgress();
@@ -1257,10 +1258,15 @@ async function submitVisit() {
     });
 
     const when = visit.end_time ? formatPrDate(visit.end_time + 'Z', { dateStyle: 'medium', timeStyle: 'short' }) : '';
-    toast(`¡Visita enviada! ${visitState.storeName || ''} ${when ? '· ' + when : ''}`);
     document.getElementById('visit-notes').value = '';
     clearSavedVisitProgress();
-    loadVisitPage();
+    if (visit.communication_status === 'pending') {
+      toast('¡Visita enviada! Ahora avise a los vendedores.', 4000);
+      openCommunication(visit.id);
+    } else {
+      toast(`¡Visita enviada y finalizada! ${visitState.storeName || ''} ${when ? '· ' + when : ''}`);
+      loadVisitPage();
+    }
   } catch (err) {
     toast('Error: ' + err.message);
   } finally {
@@ -1502,14 +1508,48 @@ async function loadVisitCajasDetail(v) {
       <div class="summary-item"><span>Estado:</span><span>${submitted ? 'Enviada' : 'En progreso'}${v.end_time ? ' · ' + formatPrDate(v.end_time + 'Z', { dateStyle: 'medium', timeStyle: 'short' }) : ''}</span></div>
       ${renderCajasSummary(reports, summaries)}
       ${renderPairsReview(reports)}
+      <div id="visit-comm-detail"></div>
       <div style="margin-top:8px;"><strong>Observaciones de la visita</strong><div>${notes}</div></div>
       <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap;">
         ${isAdmin && submitted ? '<button class="btn btn-outline btn-sm" onclick="startCajasEdit()">✏️ Editar conteos</button>' : ''}
         <button class="btn btn-outline btn-sm" onclick="showCajasHistory(${v.id})">Historial de cambios</button>
       </div>
       <div id="visit-cajas-history"></div>`;
+    if (submitted) loadVisitCommDetail(v.id);
   } catch (err) {
     el.innerHTML = '<p class="meta">No se pudieron cargar los conteos.</p>';
+  }
+}
+
+const COMM_STATUS_LABELS = {
+  none: 'Finalizada (nada que ordenar)', done: 'Finalizada', pending: 'Comunicación pendiente',
+};
+
+// Visit detail: the seller messages exactly as generated, their evidence, and unassigned SKUs.
+async function loadVisitCommDetail(visitId) {
+  const el = document.getElementById('visit-comm-detail');
+  if (!el) return;
+  try {
+    const d = await apiGet(`/visits/${visitId}/communication`);
+    const rows = d.messages.map(m => m.seller_id === null ? `
+      <div class="comm-detail-row is-unassigned">
+        <b>⚠ Sin vendedor asignado</b> · ${m.total_cajas} cajas para ordenar
+        <ul class="comm-items">${m.items.map(i => `<li><span>${escapeHtml(i.sku_code || '')} – ${escapeHtml(i.sku_name)}</span><b>${i.cajas}</b></li>`).join('')}</ul>
+      </div>` : `
+      <div class="comm-detail-row">
+        <div class="comm-detail-main">
+          <div><b>${escapeHtml(m.seller_name)}</b> · ${m.items.length} SKUs · ${m.total_cajas} cajas para ordenar</div>
+          <div class="meta">${m.evidence_at ? 'Evidencia ' + formatPrDate(m.evidence_at, { dateStyle: 'short', timeStyle: 'short' }) : 'Sin evidencia'}${m.opened_channel ? ` · abierto por ${m.opened_channel}` : ''}</div>
+          <details class="comm-preview"><summary>Ver mensaje</summary><pre>${escapeHtml(m.message_text)}</pre></details>
+        </div>
+        ${m.evidence_url ? `<button type="button" class="gnd-photo" onclick="openPhotoViewer('${escapeHtml(m.evidence_url)}', 'Evidencia · ${escapeHtml(m.seller_name)}')"><img src="${escapeHtml(m.evidence_url)}" alt="Evidencia"><span>Evidencia</span></button>` : ''}
+      </div>`).join('');
+    el.innerHTML = `<div class="cajas-section">
+      <div class="cajas-section-head"><strong>Comunicación a vendedores</strong><span>${COMM_STATUS_LABELS[d.status] || '—'}</span></div>
+      ${rows || '<p class="meta">No hubo cajas para ordenar.</p>'}
+    </div>`;
+  } catch (err) {
+    el.innerHTML = '';
   }
 }
 
@@ -2358,6 +2398,7 @@ function showAdminTab(tab) {
   else if (tab === 'stores') loadAdminStores();
   else if (tab === 'routes') loadAdminRoutes();
   else if (tab === 'reports') loadReports();
+  else if (tab === 'sellers') loadSellers();
 }
 
 // ── User Management ──────────────────────────────────────────────────────
@@ -2950,6 +2991,7 @@ function renderDetalleReport(records) {
       <span>${start.date} · ${start.time}–${end.time}</span>
       <span class="detalle-time">Tiempo total en tienda: <b>${r.minutes_in_store !== null ? formatMinutes(r.minutes_in_store) + ' h' : 'sin foto de tienda'}</b></span>
       <span>${escapeHtml(r.merchandiser_name || '')}</span>
+      <span class="${r.communication_status === 'pending' ? 'detalle-pending' : ''}">${COMM_STATUS_LABELS[r.communication_status] || ''}</span>
       <span><b class="skr-p">${v.p}</b> puestas · <b class="skr-f">${v.f}</b> para ordenar</span>
       <button type="button" class="detalle-open" onclick="showVisitDetail(${r.visit_id})">Ver visita →</button>
     </th></tr>`);
@@ -2982,6 +3024,7 @@ function downloadDetalleCsv() {
     ['ID visita', r => r.visit_id],
     ['Tienda', r => r.store_name], ['Cadena', r => r.chain], ['Pueblo', r => r.pueblo], ['Región', r => r.region],
     ['Mercaderista', r => r.merchandiser_name],
+    ['Estado de la visita', r => COMM_STATUS_LABELS[r.communication_status] || 'Finalizada'],
     ['Sección', r => SEGMENT_LABELS_NEW[r.section_id] || r.section_id],
     ['Código SKU', r => r.sku_code], ['SKU', r => r.sku_name],
     ['No se compra', r => (r.no_se_compra ? 'Sí' : 'No')],
@@ -7306,4 +7349,247 @@ async function confirmPhotoSheet() {
     return;
   }
   if (await skuReport.pendingSave) toast('¡Fotos antes completas! Ahora registre las cajas.', 4000);
+}
+
+
+// ══════════════════════════════════════════════════════════════════════════
+// ═══ SELLER COMMUNICATION (after submission) ═════════════════════════════
+// ══════════════════════════════════════════════════════════════════════════
+
+let commState = { visitId: null, data: null, evidenceFor: null };
+
+function waPhone(digits) {
+  return digits && digits.length === 10 ? '1' + digits : digits;  // PR / US numbers
+}
+
+async function loadPendingCommunication() {
+  const el = document.getElementById('pending-comm-card');
+  if (!el) return;
+  try {
+    const visits = await apiGet('/visits/?communication=pending&limit=20');
+    el.innerHTML = visits.length ? `
+      <div class="card comm-pending-card">
+        <h3 style="margin:0 0 4px;">Comunicación pendiente</h3>
+        <p class="meta" style="margin:0 0 8px;">Visitas enviadas que aún necesitan la evidencia de los mensajes a vendedores.</p>
+        ${visits.map(v => `
+          <button type="button" class="comm-pending-row" onclick="openCommunication(${v.id})">
+            <span><b>${escapeHtml(v.store?.name || 'Tienda ' + v.store_id)}</b><br>
+              <span class="meta">${formatPrDate(v.start_time + 'Z', { dateStyle: 'medium' })}</span></span>
+            <span class="comm-pending-go">Continuar →</span>
+          </button>`).join('')}
+      </div>` : '';
+  } catch (err) {
+    el.innerHTML = '';
+  }
+}
+
+async function openCommunication(visitId) {
+  commState = { visitId, data: null, evidenceFor: null };
+  showStep(6);
+  const el = document.getElementById('comm-screen');
+  el.innerHTML = '<div class="card"><p class="meta">Cargando mensajes…</p></div>';
+  try {
+    commState.data = await apiGet(`/visits/${visitId}/communication`);
+    renderCommunication();
+  } catch (err) {
+    el.innerHTML = `<div class="card"><p class="meta">No se pudieron cargar los mensajes: ${escapeHtml(err.message)}</p>
+      <button class="btn btn-outline" onclick="loadVisitPage()">Volver</button></div>`;
+  }
+}
+
+function renderCommunication() {
+  const d = commState.data;
+  const el = document.getElementById('comm-screen');
+  const sellers = d.messages.filter(m => m.seller_id !== null);
+  const unassigned = d.messages.filter(m => m.seller_id === null);
+  const done = d.status === 'done' || d.status === 'none';
+  const itemsHtml = m => `<ul class="comm-items">${m.items.map(i =>
+    `<li><span>${escapeHtml(i.sku_code || '')} – ${escapeHtml(i.sku_name)}</span><b>${i.cajas}</b></li>`).join('')}</ul>`;
+
+  el.innerHTML = `
+    <div class="card comm-head">
+      <div class="skr-gate-step">${done ? 'Visita finalizada' : 'Último paso · Avisar a vendedores'}</div>
+      <h3 style="margin:4px 0;">${escapeHtml(d.store_name || '')}</h3>
+      <p class="meta" style="margin:0 0 8px;">Envíe a cada vendedor su mensaje con las cajas para ordenar y suba una captura de pantalla como evidencia.</p>
+      <div class="skr-gate-progress" role="progressbar" aria-valuemin="0" aria-valuemax="${d.required}" aria-valuenow="${d.with_evidence}"
+        aria-label="Mensajes con evidencia"><span style="width:${d.required ? (d.with_evidence / d.required) * 100 : 100}%"></span></div>
+      <div class="skr-gate-count"><b>${d.with_evidence} de ${d.required}</b> con evidencia</div>
+    </div>
+    ${sellers.map(m => `
+      <section class="card comm-seller ${m.evidence_url ? 'is-done' : ''}">
+        <div class="comm-seller-head">
+          <div>
+            <div class="comm-seller-name">${escapeHtml(m.seller_name)}</div>
+            <div class="meta">${escapeHtml([m.distributor, m.seller_phone].filter(Boolean).join(' · '))}</div>
+          </div>
+          <span class="comm-badge ${m.evidence_url ? 'is-done' : ''}">${m.evidence_url ? '✓ Evidencia adjunta' : 'Pendiente'}</span>
+        </div>
+        <div class="comm-summary">${m.items.length} SKU${m.items.length === 1 ? '' : 's'} · <b>${m.total_cajas} cajas para ordenar</b></div>
+        <details class="comm-preview"><summary>Ver mensaje</summary><pre>${escapeHtml(m.message_text)}</pre></details>
+        <div class="comm-actions">
+          <a class="btn comm-wa" href="https://wa.me/${waPhone(m.phone_digits)}?text=${encodeURIComponent(m.message_text)}"
+            target="_blank" rel="noopener" onclick="markCommOpened(${m.id}, 'whatsapp')">WhatsApp</a>
+          <a class="btn btn-outline" href="sms:+${waPhone(m.phone_digits)}?&body=${encodeURIComponent(m.message_text)}"
+            onclick="markCommOpened(${m.id}, 'sms')">SMS</a>
+          <button type="button" class="btn btn-outline" onclick="copyCommMessage(${m.id})">Copiar</button>
+        </div>
+        <div class="comm-evidence">
+          ${m.evidence_url
+            ? `<button type="button" class="gnd-photo" onclick="openPhotoViewer('${escapeHtml(m.evidence_url)}', 'Evidencia · ${escapeHtml(m.seller_name)}')"><img src="${escapeHtml(m.evidence_url)}" alt="Evidencia"><span>Evidencia</span></button>
+               <button type="button" class="btn btn-outline btn-sm" onclick="pickCommEvidence(${m.id})">Cambiar captura</button>`
+            : `<button type="button" class="btn btn-primary comm-upload" onclick="pickCommEvidence(${m.id})">📎 Subir captura del mensaje enviado</button>`}
+        </div>
+      </section>`).join('')}
+    ${unassigned.map(m => `
+      <section class="card comm-seller comm-unassigned">
+        <div class="comm-seller-head"><div class="comm-seller-name">Sin vendedor asignado</div>
+          <span class="comm-badge">Aviso al administrador</span></div>
+        <div class="comm-summary">${m.items.length} SKU${m.items.length === 1 ? '' : 's'} · <b>${m.total_cajas} cajas para ordenar</b></div>
+        ${itemsHtml(m)}
+        <p class="meta" style="margin:6px 0 0;">Estos SKUs no tienen vendedor. No necesita enviar mensaje; el administrador lo verá en la visita.</p>
+      </section>`).join('')}
+    <div class="comm-foot">
+      ${done
+        ? `<div class="comm-final">✓ Visita finalizada</div>
+           <button type="button" class="btn btn-primary btn-block" onclick="loadVisitPage()">Volver al inicio</button>`
+        : `<button type="button" class="btn btn-outline btn-block" onclick="loadVisitPage()">Terminar después</button>
+           <p class="meta" style="text-align:center;margin:6px 0 0;">La visita queda en "Comunicación pendiente" hasta subir todas las evidencias.</p>`}
+    </div>`;
+}
+
+function markCommOpened(messageId, channel) {
+  apiPost(`/visits/${commState.visitId}/communication/${messageId}/opened`, { channel }).catch(() => {});
+}
+
+async function copyCommMessage(messageId) {
+  const m = commState.data.messages.find(x => x.id === messageId);
+  let ok = false;
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(m.message_text);
+      ok = true;
+    }
+  } catch (err) { /* fall back below */ }
+  if (!ok) {
+    // Phones only allow the clipboard API on https; this works on the local network too
+    const ta = document.createElement('textarea');
+    ta.value = m.message_text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, ta.value.length);
+    ok = document.execCommand('copy');
+    ta.remove();
+  }
+  if (ok) {
+    markCommOpened(messageId, 'copy');
+    toast('Mensaje copiado. Péguelo en WhatsApp o SMS y luego suba la captura.', 4000);
+  } else {
+    toast('No se pudo copiar. Abra "Ver mensaje" y cópielo manualmente.', 4500);
+  }
+}
+
+// Evidence is a screenshot, so the photo library is allowed here (unlike shelf photos).
+function pickCommEvidence(messageId) {
+  const input = document.getElementById('comm-evidence-input');
+  input.value = '';
+  input.onchange = async () => {
+    const file = input.files[0];
+    if (!file) return;
+    toast('Subiendo evidencia…');
+    const formData = new FormData();
+    formData.append('file', file);
+    try {
+      const wasDone = commState.data.status === 'done';
+      commState.data = await api(`/visits/${commState.visitId}/communication/${messageId}/evidence`, { method: 'POST', body: formData });
+      renderCommunication();
+      toast(!wasDone && commState.data.status === 'done' ? '¡Visita finalizada!' : 'Evidencia guardada', 3500);
+    } catch (err) {
+      toast('Error subiendo evidencia: ' + err.message, 4500);
+    }
+  };
+  input.click();
+}
+
+// ── Admin: sellers ──────────────────────────────────────────────────────
+
+let sellersCache = [];
+
+async function loadSellers() {
+  const body = document.getElementById('sellers-table');
+  body.innerHTML = '<tr><td colspan="5" class="meta">Cargando…</td></tr>';
+  try {
+    sellersCache = await apiGet('/sellers/');
+    body.innerHTML = sellersCache.length ? sellersCache.map(s => `
+      <tr>
+        <td>${escapeHtml(s.name)}</td>
+        <td>${escapeHtml(s.phone)}</td>
+        <td>${escapeHtml(s.distributor || '—')}</td>
+        <td>${s.applies_to_all ? '<span class="badge badge-green">Todas las tiendas y SKUs</span>' : '<span class="meta">Sin asignación</span>'}</td>
+        <td style="white-space:nowrap;">
+          <button class="btn btn-outline btn-sm" onclick="editSeller(${s.id})">Editar</button>
+          <button class="btn btn-outline btn-sm" onclick="deleteSeller(${s.id})">Eliminar</button>
+        </td>
+      </tr>`).join('') : '<tr><td colspan="5" class="meta">No hay vendedores todavía.</td></tr>';
+    const warn = document.getElementById('seller-warning');
+    warn.hidden = sellersCache.some(s => s.applies_to_all);
+    warn.textContent = 'Ningún vendedor está asignado a todas las tiendas y SKUs: los SKUs para ordenar quedarán "Sin vendedor asignado".';
+  } catch (err) {
+    body.innerHTML = `<tr><td colspan="5" class="meta">Error: ${escapeHtml(err.message)}</td></tr>`;
+  }
+}
+
+function resetSellerForm() {
+  document.getElementById('seller-form').reset();
+  document.getElementById('seller-id').value = '';
+  document.getElementById('seller-form-title').textContent = 'Nuevo vendedor';
+  document.getElementById('seller-save').textContent = 'Agregar vendedor';
+  document.getElementById('seller-cancel').hidden = true;
+}
+
+function editSeller(id) {
+  const s = sellersCache.find(x => x.id === id);
+  document.getElementById('seller-id').value = s.id;
+  document.getElementById('seller-name').value = s.name;
+  document.getElementById('seller-phone').value = s.phone;
+  document.getElementById('seller-distributor').value = s.distributor || '';
+  document.getElementById('seller-all').checked = s.applies_to_all;
+  document.getElementById('seller-form-title').textContent = `Editar: ${s.name}`;
+  document.getElementById('seller-save').textContent = 'Guardar cambios';
+  document.getElementById('seller-cancel').hidden = false;
+  document.getElementById('seller-form').scrollIntoView({ behavior: 'smooth' });
+}
+
+async function saveSeller(event) {
+  event.preventDefault();
+  const id = document.getElementById('seller-id').value;
+  const body = {
+    name: document.getElementById('seller-name').value,
+    phone: document.getElementById('seller-phone').value,
+    distributor: document.getElementById('seller-distributor').value,
+    applies_to_all: document.getElementById('seller-all').checked,
+  };
+  try {
+    if (id) await apiPut(`/sellers/${id}`, body);
+    else await apiPost('/sellers/', body);
+    toast(id ? 'Vendedor actualizado' : 'Vendedor agregado');
+    resetSellerForm();
+    loadSellers();
+  } catch (err) {
+    toast('Error: ' + err.message, 4500);
+  }
+}
+
+async function deleteSeller(id) {
+  const s = sellersCache.find(x => x.id === id);
+  if (!confirm(`¿Eliminar a ${s.name}? Los mensajes ya enviados se conservan.`)) return;
+  try {
+    await apiDelete(`/sellers/${id}`);
+    toast('Vendedor eliminado');
+    loadSellers();
+  } catch (err) {
+    toast('Error: ' + err.message);
+  }
 }

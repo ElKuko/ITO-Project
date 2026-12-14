@@ -307,6 +307,8 @@ class StoreVisitOut(BaseModel):
 
     notes: Optional[str] = None
     status: str
+    communication_status: Optional[str] = None
+    finalized_at: Optional[datetime] = None
     flags: Optional[str] = None
     sku_actions: list[VisitSKUActionOut] = []
     photos: list[VisitPhotoOut] = []
@@ -625,3 +627,14 @@ class SegmentSummary(BaseModel):
     completed_work_items: int
     pending_work_items: int
     in_progress_work_items: int
+
+
+class SellerIn(BaseModel):
+    name: str
+    phone: str
+    distributor: Optional[str] = None
+    applies_to_all: bool = False  # default seller for every store and SKU
+
+
+class OpenedIn(BaseModel):
+    channel: str  # whatsapp | sms | copy

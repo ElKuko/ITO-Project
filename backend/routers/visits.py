@@ -51,6 +51,7 @@ def list_visits(
     store_id: int = None,
     user_id: int = None,
     status: str = None,
+    communication: str = None,  # "pending": submitted visits still waiting on seller evidence
     limit: int = 50,
     offset: int = 0,
     db: Session = Depends(get_db),
@@ -65,6 +66,8 @@ def list_visits(
         q = q.filter(StoreVisit.store_id == store_id)
     if status:
         q = q.filter(StoreVisit.status == status)
+    if communication:
+        q = q.filter(StoreVisit.communication_status == communication)
     return q.order_by(StoreVisit.start_time.desc()).offset(offset).limit(limit).all()
 
 
@@ -1016,6 +1019,10 @@ async def complete_visit(
         ))
 
     db.commit()
+
+    # Seller communication: one message per seller for the SKUs with cajas para ordenar
+    from .sellers import generate_seller_messages
+    generate_seller_messages(db, visit)
 
     # Get the complete visit with all relations for notification
     completed_visit = _visit_query(db).filter(StoreVisit.id == visit.id).first()

@@ -389,6 +389,7 @@ def get_cajas_records(
             "arrival_photo_at": iso(arrival),
             "visit_submitted_at": iso(v.end_time),
             "minutes_in_store": minutes,
+            "communication_status": v.communication_status,
             "visit_notes": v.notes,
         })
     if format != "csv":
