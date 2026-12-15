@@ -807,6 +807,17 @@ async def upload_pair_photo(
     segment, pair = _find_pair(db, visit_id, group_id)
     if kind == "antes" and pair["despues"]:
         raise HTTPException(status_code=400, detail="Elimine la foto después antes de repetir la foto antes")
+    if kind == "despues":
+        # The after photo documents the work: every SKU of the góndola needs its boxes registered
+        # (cajas puestas and/or cajas para ordenar entered) first.
+        actions = {a.sku_id: a for a in _report_actions(db, visit.id, segment).all()}
+        missing = [i for i in pair["sku_ids"] if not _is_registered(actions.get(i))]
+        if missing:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Registre las cajas puestas o para ordenar de {len(missing)} SKU(s) de la Góndola "
+                       f"{pair['number']} antes de tomar la foto después.",
+            )
 
     old = pair[kind]
     photo_type = "sku_photo" if kind == "antes" else "sku_photo_after"

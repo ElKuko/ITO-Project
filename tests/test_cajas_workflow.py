@@ -130,6 +130,11 @@ def test_cajas_workflow():
     pair1 = client.put(f"/api/visits/{visit}/photo-pairs/{pair1['group_id']}", json={"sku_ids": [p1, p2]}, headers=merch).json()
     assert pair1["sku_ids"] == sorted([p1, p2])
 
+    # The after photo needs every SKU of the góndola counted first (p2 has no counts yet)
+    r = client.post(f"/api/visits/{visit}/photo-pairs/{pair1['group_id']}/despues", headers=merch,
+                    files={"file": ("p.png", PNG, "image/png")})
+    assert r.status_code == 400 and "antes de tomar la foto después" in r.json()["detail"]
+
     # 0/0 is a valid, explicit entry
     save("produce", [{"sku_id": p1, "cajas_puestas": 4, "cajas_faltaron": 2},
                      {"sku_id": p2, "cajas_puestas": 0, "cajas_faltaron": 0}])

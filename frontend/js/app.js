@@ -5757,7 +5757,7 @@ function renderGondola(pair, report, visibleIds) {
         ${pair.despues ? '' : `
           <button type="button" class="skr-save is-ready gnd-despues" ${allCounted ? '' : 'disabled'} onclick="takeFotoDespues('${pair.group_id}')">
             ${SKR_ICON_CAMERA} Tomar foto después</button>
-          ${allCounted ? '' : '<p class="skr-pair-hint">Registre las cajas de todos los SKUs de esta góndola para tomar la foto después.</p>'}`}
+          ${allCounted ? '' : `<p class="skr-pair-hint">Para tomar la foto después, registre cajas puestas o para ordenar de cada SKU de esta góndola (faltan ${skus.length - counted}).</p>`}`}
         <details class="gnd-more">
           <summary>Más opciones</summary>
           <div class="gnd-more-actions">
@@ -6022,8 +6022,14 @@ async function pairRequest(path, options, okMessage) {
 }
 
 function takeFotoDespues(groupId) {
-  pickCameraPhoto(file => {
+  pickCameraPhoto(async file => {
     toast('Subiendo foto después…');
+    try {
+      await saveSkuReports();  // the server checks the góndola's counts, so send any pending ones first
+    } catch (err) {
+      toast('No se pudieron guardar las cajas. Revise su conexión e intente de nuevo.', 4500);
+      return;
+    }
     const pair = currentSkuReport().pairs.find(p => p.group_id === groupId);
     pairRequest(`/${groupId}/despues`, { method: 'POST', body: pairPhotoForm(file) },
       `Foto después guardada · Góndola ${pair.number}`);
