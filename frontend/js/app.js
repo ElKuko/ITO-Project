@@ -1886,17 +1886,12 @@ async function refreshDashboard() {
     document.getElementById('stat-visits').textContent = t.visits;
     document.getElementById('stat-puestas').textContent = t.cajas_puestas.toLocaleString('es-PR');
     document.getElementById('stat-faltaron').textContent = t.cajas_faltaron.toLocaleString('es-PR');
-    document.getElementById('stat-rate').textContent = formatRate(t.placement_completion_rate);
     document.getElementById('stat-pending-reply').textContent = t.visits_pending_reply;
     cajasDashboard = { rows: report.rows, qs, expanded: null };
     renderCajasStores();
   } catch (err) {
     listEl.innerHTML = `<p class="meta">No se pudo cargar el dashboard: ${escapeHtml(err.message)}</p>`;
   }
-}
-
-function formatRate(rate) {
-  return rate === null || rate === undefined ? '—' : `${Math.round(rate * 100)}%`;
 }
 
 // Stacked bar: puestas then faltaron, length relative to the largest opportunity in view.
@@ -1911,9 +1906,7 @@ function cajasBar(p, f, max, label) {
 
 function sortCajasRows(rows, by) {
   const sorted = [...rows];
-  const rate = r => (r.placement_completion_rate ?? 2);  // stores with no data go last
   if (by === 'puestas') sorted.sort((a, b) => b.cajas_puestas - a.cajas_puestas);
-  else if (by === 'rate') sorted.sort((a, b) => rate(a) - rate(b));
   else if (by === 'name') sorted.sort((a, b) => (a.label || '').localeCompare(b.label || '', 'es'));
   else if (by === 'pending_reply') sorted.sort((a, b) => b.visits_pending_reply - a.visits_pending_reply);
   else sorted.sort((a, b) => b.cajas_faltaron - a.cajas_faltaron || b.cajas_puestas - a.cajas_puestas);
@@ -1957,7 +1950,6 @@ function renderCajasStores() {
         <div class="cajas-store-nums">
           <span><b>${r.cajas_puestas}</b> puestas</span>
           <span><b>${r.cajas_faltaron}</b> para ordenar</span>
-          <span class="cajas-rate">${formatRate(r.placement_completion_rate)}</span>
         </div>
         ${cajasBar(r.cajas_puestas, r.cajas_faltaron, max, r.label || '')}
       </button>
@@ -1984,12 +1976,12 @@ async function loadCajasStoreDetail(storeId) {
     const visits = [...byVisit.rows].sort((a, b) => (b.last_visit_at || '').localeCompare(a.last_visit_at || ''));
     el.innerHTML = `
       <table class="cajas-table">
-        <thead><tr><th scope="col">SKU</th><th scope="col" class="num">Puestas</th><th scope="col" class="num">Para ordenar</th><th scope="col" class="num">% col.</th></tr></thead>
+        <thead><tr><th scope="col">SKU</th><th scope="col" class="num">Puestas</th><th scope="col" class="num">Para ordenar</th></tr></thead>
         <tbody>${skus.map(s => `<tr>
           <td>${escapeHtml(s.label || 'SKU ' + s.key)}</td>
           <td class="num">${s.cajas_puestas}</td>
           <td class="num ${s.cajas_faltaron ? 'skr-f' : ''}">${s.cajas_faltaron}</td>
-          <td class="num">${formatRate(s.placement_completion_rate)}</td></tr>`).join('')}</tbody>
+</tr>`).join('')}</tbody>
       </table>
       <div class="cajas-visits">
         <strong>Visitas</strong>

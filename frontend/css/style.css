@@ -4504,7 +4504,6 @@ button.skr-pair-photo { width: 100%; padding: 0; border: none; cursor: pointer; 
 .cajas-store-name span { font-size: 12px; color: var(--text-secondary); }
 .cajas-store-nums { display: flex; gap: 12px; font-size: 13px; color: var(--text-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .cajas-store-nums b { color: var(--text); }
-.cajas-rate { min-width: 40px; text-align: right; font-weight: 700; color: var(--text); }
 .cajas-bar { grid-column: 1 / -1; display: flex; gap: 2px; height: 12px; }
 .cajas-bar.is-empty { height: 4px; background: var(--border); border-radius: 4px; }
 .cajas-seg { display: block; height: 100%; min-width: 3px; }

@@ -10,7 +10,7 @@
   <title>Ito Merchandising</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="/css/style.css?v=20261215k">
+  <link rel="stylesheet" href="/css/style.css?v=20261215l">
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
 </head>
@@ -356,10 +356,6 @@
             <div class="stat-value" id="stat-faltaron">-</div>
             <div class="stat-label"><span class="cajas-swatch cajas-swatch-f" aria-hidden="true"></span>Cajas para ordenar</div>
           </div>
-          <div class="stat-card">
-            <div class="stat-value" id="stat-rate">-</div>
-            <div class="stat-label">% colocación</div>
-          </div>
           <button type="button" class="stat-card stat-card-btn" onclick="sortDashboardBy('pending_reply')" title="Ordenar tiendas por respuestas pendientes">
             <div class="stat-value" id="stat-pending-reply">-</div>
             <div class="stat-label">📥 Visitas sin respuesta del distribuidor</div>
@@ -371,13 +367,12 @@
           <div class="cajas-store-head">
             <div>
               <h3 style="margin:0;">Cajas por Tienda</h3>
-              <p class="meta" style="margin:2px 0 0;">% colocación = puestas ÷ (puestas + para ordenar). Toque una tienda para ver sus SKUs.</p>
+              <p class="meta" style="margin:2px 0 0;">Toque una tienda para ver sus SKUs y visitas.</p>
             </div>
             <label class="cajas-sort">Ordenar
               <select id="cajas-sort" onchange="renderCajasStores()">
                 <option value="faltaron">Más cajas para ordenar</option>
                 <option value="puestas">Más cajas puestas</option>
-                <option value="rate">Menor % colocación</option>
                 <option value="pending_reply">Más respuestas pendientes</option>
                 <option value="name">Nombre</option>
               </select>
@@ -935,8 +930,8 @@
     </div>
   </div>
 
-  <script src="/js/api.js?v=20261215k"></script>
-  <script src="/js/app.js?v=20261215k"></script>
+  <script src="/js/api.js?v=20261215l"></script>
+  <script src="/js/app.js?v=20261215l"></script>
   <script>
     // Register service worker for PWA
     if ('serviceWorker' in navigator) {
