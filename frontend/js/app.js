@@ -1481,12 +1481,6 @@ async function showVisitDetail(visitId, highlightGroupId = null, highlightPhotoT
         <h3>${storeName}</h3>
         <div class="meta">${date} · ${userName}</div>
         ${v.latitude ? `<div class="meta">GPS: ${v.latitude.toFixed(5)}, ${v.longitude.toFixed(5)}</div>` : ''}
-        <div style="margin-top:12px;">
-          <div><strong>Precios:</strong> ${v.prices_on_gondola ? 'Sí' : 'No'}</div>
-          <div><strong>PoP:</strong> ${v.pop_material_present ? 'Sí' : 'No'}</div>
-          <div><strong>Presentable:</strong> ${v.product_presentable ? 'Sí' : 'No'}</div>
-          ${v.condition_notes ? `<div class="meta">${v.condition_notes}</div>` : ''}
-        </div>
         <div id="visit-cajas-detail" style="margin-top:12px;"><p class="meta">Cargando conteos…</p></div>
         ${actionsHtml ? `<div style="margin-top:12px;"><strong>SKUs (formato anterior):</strong></div>${actionsHtml}` : ''}
         ${photosHtml}
