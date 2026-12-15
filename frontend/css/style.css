@@ -4709,3 +4709,15 @@ button.skr-pair-photo { width: 100%; padding: 0; border: none; cursor: pointer; 
 .pair-chat-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; color: var(--skr-ink-2); }
 .pair-chat-group span { min-width: 56px; font-weight: 700; }
 #route-members-dialog[hidden] { display: none; }
+
+/* Dashboard: distributor message status */
+.stat-card-btn { border: none; font: inherit; color: inherit; cursor: pointer; text-align: center; }
+.stat-card-btn:hover { outline: 2px solid var(--primary); }
+#stat-pending-send { color: #A8400F; }
+#stat-pending-reply { color: #5F6368; }
+.comm-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.comm-chip { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.comm-chip.is-send { background: #FFF4EC; color: #A8400F; }
+.comm-chip.is-reply { background: #EEEDE8; color: #4A5260; }
+.comm-chip.is-ok { background: #E8F0E6; color: #22652A; }
+.cajas-visit-link .comm-chips { margin-top: 2px; }

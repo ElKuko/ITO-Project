@@ -339,8 +339,12 @@ def test_seller_communication():
                        json={"channel": "whatsapp"}).status_code == 200
     up = lambda mid: client.post(f"/api/visits/{visit}/communication/{mid}/evidence", headers=merch,
                                  files={"file": ("captura.png", PNG, "image/png")})
+    store_row = lambda: next(r for r in client.get("/api/reports/cajas?group_by=store", headers=admin).json()["rows"]
+                             if r["key"] == stores[0][0])
+    assert (store_row()["visits_pending_send"], store_row()["messages_pending_send"]) == (1, 2)
     after = up(ballester["id"]).json()
     assert after["status"] == "pending" and after["with_evidence"] == 1
+    assert (store_row()["visits_pending_send"], store_row()["visits_pending_reply"]) == (1, 1)
     after = up(mendez["id"]).json()
     assert after["status"] == "done" and after["finalized_at"]
     assert visit not in [v["id"] for v in client.get("/api/visits/?communication=pending", headers=merch).json()]
@@ -360,6 +364,10 @@ def test_seller_communication():
     by_sku = {r["sku_id"]: r for r in rows}
     assert by_sku[refrig[0]]["distributor"] == "Ballester" and by_sku[refrig[0]]["distributor_response_at"]
     assert by_sku[secos[0]]["message_sent_at"] and by_sku[secos[0]]["distributor_response_at"] is None
+    # Dashboard: per store, visits with messages still to send / still waiting for a reply
+    row = next(r for r in client.get("/api/reports/cajas?group_by=store", headers=admin).json()["rows"] if r["key"] == stores[0][0])
+    assert (row["visits_pending_send"], row["visits_pending_reply"]) == (0, 1)
+    assert (row["messages_total"], row["messages_pending_reply"]) == (2, 1)
     # Another merchandiser doesn't see these follow-ups
     other = login("merch2", "merch123")
     assert all(f["visit_id"] != visit for f in client.get("/api/follow-ups/", headers=other).json()["pending"])

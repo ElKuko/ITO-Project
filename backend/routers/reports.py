@@ -228,6 +228,23 @@ def _cajas_query(db, store_id, sku_id, section, merchandiser_id, date_from, date
     return q
 
 
+def _communication_by_visit(db, visit_ids) -> dict:
+    """{visit_id: {total, pending_send, pending_reply}} counting distributor messages
+    (SKUs without a distributor need no message and aren't counted)."""
+    from ..models import SellerMessage
+    out = {}
+    if not visit_ids:
+        return out
+    for m in db.query(SellerMessage).filter(SellerMessage.visit_id.in_(visit_ids), SellerMessage.seller_id != None):
+        c = out.setdefault(m.visit_id, {"total": 0, "pending_send": 0, "pending_reply": 0})
+        c["total"] += 1
+        if m.evidence_photo_id is None:
+            c["pending_send"] += 1
+        elif m.response_photo_id is None:
+            c["pending_reply"] += 1
+    return out
+
+
 def _rates(puestas: int, faltaron: int) -> dict:
     total = puestas + faltaron
     return {
@@ -284,10 +301,25 @@ def get_cajas_report(
         g["skus"] += 1
         g["visits"].add(v.id)
 
+    comm = _communication_by_visit(db, {v.id for _, v in rows})
+
+    def comm_counts(visit_ids):
+        stats = [comm[v] for v in visit_ids if v in comm]
+        return {
+            # visits whose distributor messages still lack the "sent" screenshot
+            "visits_pending_send": sum(1 for c in stats if c["pending_send"]),
+            # visits with a sent message still waiting for the distributor's reply screenshot
+            "visits_pending_reply": sum(1 for c in stats if c["pending_reply"]),
+            "messages_pending_send": sum(c["pending_send"] for c in stats),
+            "messages_pending_reply": sum(c["pending_reply"] for c in stats),
+            "messages_total": sum(c["total"] for c in stats),
+        }
+
     result = [
         {"key": g["key"], "label": g["label"], "visits": len(g["visits"]), "sku_records": g["skus"],
          "last_visit_at": g["last"].isoformat() + "Z" if g["last"] else None,
          **({"region": g["region"]} if group_by == "store" else {}),
+         **comm_counts(g["visits"]),
          **_rates(g["p"], g["f"])}
         for g in groups.values()
     ]
@@ -296,7 +328,8 @@ def get_cajas_report(
     total_f = sum(r["cajas_faltaron"] for r in result)
     return {
         "group_by": group_by,
-        "totals": {"visits": len({v.id for _, v in rows}), "sku_records": len(rows), **_rates(total_p, total_f)},
+        "totals": {"visits": len({v.id for _, v in rows}), "sku_records": len(rows),
+                   **comm_counts({v.id for _, v in rows}), **_rates(total_p, total_f)},
         "rows": result,
     }
 
