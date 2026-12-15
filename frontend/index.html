@@ -10,7 +10,7 @@
   <title>Ito Merchandising</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="/css/style.css?v=20261215c">
+  <link rel="stylesheet" href="/css/style.css?v=20261215f">
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
 </head>
@@ -50,8 +50,7 @@
     <!-- Nav Tabs -->
     <nav class="nav-tabs">
       <button data-page="visit" class="active" onclick="navigateTo('visit')">Visita Tienda</button>
-      <button data-page="chat" id="nav-chat" onclick="navigateTo('chat')" style="display:none;">Chat</button>
-      <button data-page="route-history" id="nav-route-history" onclick="navigateTo('route-history')" style="display:none;">Por Ruta</button>
+      <button data-page="chat" id="nav-chat" onclick="navigateTo('chat')">Chat<span class="nav-badge" id="chat-badge" hidden></span></button>
       <button data-page="dashboard" id="nav-dashboard" onclick="navigateTo('dashboard')" style="display:none;">Dashboard</button>
       <button data-page="pendientes" id="nav-pendientes" onclick="navigateTo('pendientes')" style="display:none;">Pendiente<span class="nav-badge" id="pendientes-badge" hidden></span></button>
       <button data-page="approvals" id="nav-approvals" onclick="navigateTo('approvals')" style="display:none;">SKUs</button>
@@ -282,15 +281,17 @@
     <div id="page-chat" class="page">
       <div class="container">
         <div class="chat-page-header">
-          <h2>Chat con Supervisor</h2>
-          <span class="chat-ws-status" id="merch-chat-ws-status">Conectando...</span>
+          <h2 id="chat-title">Chat</h2>
+          <span class="chat-ws-status" id="merch-chat-ws-status"></span>
         </div>
+        <div class="chat-route-bar" id="chat-route-bar"></div>
+        <div class="chat-members meta" id="chat-members"></div>
 
         <div class="chat-panel chat-panel-fullpage" id="merch-chat-panel">
           <div class="chat-messages" id="merch-chat-messages">
             <div class="chat-empty-state">
               <p>No hay mensajes aún</p>
-              <p class="meta">Los mensajes del supervisor aparecerán aquí</p>
+              <p class="meta">Los mensajes de la ruta aparecerán aquí</p>
             </div>
           </div>
           <div class="chat-composer" id="merch-chat-composer">
@@ -313,34 +314,6 @@
             </div>
           </div>
         </div>
-      </div>
-    </div>
-
-    <!-- ═══ Page: Route History (Admin only) - Visit Administration ═══ -->
-    <div id="page-route-history" class="page">
-      <!-- Visit Swiper Container -->
-      <div class="visit-swiper" id="visit-swiper">
-        <div class="visit-swiper-track" id="visit-swiper-track">
-          <!-- Visit cards will be rendered here -->
-        </div>
-      </div>
-
-      <!-- Swipe indicators -->
-      <div class="visit-nav-hint" id="visit-nav-hint">
-        <span class="swipe-hint-left">← Anterior</span>
-        <span class="visit-counter" id="visit-counter">1 / 10</span>
-        <span class="swipe-hint-right">Siguiente →</span>
-      </div>
-
-      <!-- Loading state -->
-      <div class="visit-loading" id="visit-loading">
-        <div class="spinner"></div>
-        <p>Cargando visitas...</p>
-      </div>
-
-      <!-- Empty state -->
-      <div class="visit-empty" id="visit-empty" style="display:none;">
-        <p>No hay visitas pendientes de revisión</p>
       </div>
     </div>
 
@@ -545,7 +518,7 @@
             <table>
               <thead>
                 <tr>
-                  <th>Ruta</th><th>Tiendas</th><th>Merchandiser Asignado</th><th>Acciones</th>
+                  <th>Ruta</th><th>Tiendas</th><th>Merchandiser Asignado</th><th>Acciones</th><th>Miembros del chat</th>
                 </tr>
               </thead>
               <tbody id="admin-routes-table"></tbody>
@@ -957,8 +930,8 @@
     </div>
   </div>
 
-  <script src="/js/api.js?v=20261215c"></script>
-  <script src="/js/app.js?v=20261215c"></script>
+  <script src="/js/api.js?v=20261215f"></script>
+  <script src="/js/app.js?v=20261215f"></script>
   <script>
     // Register service worker for PWA
     if ('serviceWorker' in navigator) {

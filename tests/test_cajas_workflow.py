@@ -386,3 +386,44 @@ def test_distributor_rule_falls_back_to_section():
     assert distributor_for(Sku(None, "provisiones")) == "Méndez y Compañía"
     assert distributor_for(Sku("Otra", "congelados")) == "Ballester"
     assert distributor_for(Sku("Beverages", None)) is None
+
+
+def test_route_chat_members_and_visit_route():
+    from backend.models import Route, RouteStop
+    merch1, merch2, admin = login("merch1", "merch123"), login("merch2", "merch123"), login("admin", "admin123")
+    db = SessionLocal()
+    route = db.query(Route).filter_by(name="Norte").first()
+    route_id = route.id
+    m1 = db.query(__import__("backend.models", fromlist=["User"]).User).filter_by(username="merch1").first().id
+    m2 = db.query(__import__("backend.models", fromlist=["User"]).User).filter_by(username="merch2").first().id
+    route.merchandiser_id = m1
+    visited = {v.store_id for v in db.query(__import__("backend.models", fromlist=["StoreVisit"]).StoreVisit)}
+    stop_store = next(st.store_id for st in db.query(RouteStop).filter_by(route_id=route_id) if st.store_id not in visited)
+    db.commit()
+    db.close()
+
+    # merch2 isn't in the route: no access until added as a member
+    assert route_id not in [r["id"] for r in client.get("/api/chat/routes", headers=merch2).json()]
+    assert client.get(f"/api/chat/routes/{route_id}/messages", headers=merch2).status_code == 403
+    assert client.put(f"/api/routes/{route_id}/members", json={"user_ids": [m2]}, headers=merch1).status_code == 403
+    assert client.put(f"/api/routes/{route_id}/members", json={"user_ids": [m2]}, headers=admin).status_code == 200
+    chats = {r["id"]: r for r in client.get("/api/chat/routes", headers=merch2).json()}
+    assert route_id in chats and {m["id"] for m in chats[route_id]["members"]} == {m1, m2}
+
+    # Messages: the admin asks about a visit; members see it with unread counts
+    r = client.post("/api/visits/start", json={"store_id": stop_store}, headers=merch1)
+    assert r.status_code == 200, r.text
+    visit = r.json()["visit_id"]
+    assert client.get(f"/api/chat/visit-route/{visit}", headers=admin).json()["route_id"] == route_id
+    r = client.post(f"/api/chat/routes/{route_id}/messages", headers=admin, json={
+        "route_id": route_id, "text": "¿Por qué quedaron 5 cajas para ordenar?", "message_type": "TAGGED_REFERENCE",
+        "reference": {"visit_id": visit, "store_id": stop_store, "store_name": "Tienda"}})
+    assert r.status_code == 200, r.text
+    msg_id = r.json()["id"]
+    assert chats[route_id]["unread"] + 1 == next(x for x in client.get("/api/chat/routes", headers=merch2).json() if x["id"] == route_id)["unread"]
+    client.post(f"/api/chat/routes/{route_id}/read?last_message_id={msg_id}", headers=merch2)
+    assert next(x for x in client.get("/api/chat/routes", headers=merch2).json() if x["id"] == route_id)["unread"] == 0
+    # merch1's unread is separate
+    assert next(x for x in client.get("/api/chat/routes", headers=merch1).json() if x["id"] == route_id)["unread"] >= 1
+    assert client.post(f"/api/chat/routes/{route_id}/messages", headers=merch2,
+                       json={"route_id": route_id, "text": "Faltó inventario", "message_type": "TEXT"}).status_code == 200

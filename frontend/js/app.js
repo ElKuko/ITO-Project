@@ -59,17 +59,16 @@ function showApp() {
   const isAdmin = getUserRole() === 'admin';
 
   // Show admin-only tabs (Por Ruta, Dashboard, Admin)
-  const navRouteHistory = document.getElementById('nav-route-history');
   const navDashboard = document.getElementById('nav-dashboard');
   const navAdmin = document.getElementById('nav-admin');
   const navChat = document.getElementById('nav-chat');
 
-  if (navRouteHistory) navRouteHistory.style.display = isAdmin ? 'block' : 'none';
   if (navDashboard) navDashboard.style.display = isAdmin ? 'block' : 'none';
   if (navAdmin) navAdmin.style.display = isAdmin ? 'block' : 'none';
 
-  // Show chat tab for merchandisers (admins have chat in Por Ruta)
-  if (navChat) navChat.style.display = !isAdmin ? 'block' : 'none';
+  // Everyone has the route chat tab
+  if (navChat) navChat.style.display = 'block';
+  refreshChatBadge();
   // Merchandisers get "Pendiente" (follow-ups); SKU approvals per store are for admins
   document.getElementById('nav-pendientes').style.display = !isAdmin ? 'block' : 'none';
   document.getElementById('nav-approvals').style.display = isAdmin ? 'block' : 'none';
@@ -78,6 +77,7 @@ function showApp() {
   // Restore last active tab or default to 'visit'
   let lastTab = localStorage.getItem('activeTab') || 'visit';
   if ((lastTab === 'approvals' && !isAdmin) || (lastTab === 'pendientes' && isAdmin)) lastTab = 'visit';
+  if (lastTab === 'route-history') lastTab = 'chat';
   navigateTo(lastTab);
 }
 
@@ -96,8 +96,7 @@ function navigateTo(page) {
 
   switch (page) {
     case 'visit': loadVisitPage(); break;
-    case 'chat': loadMerchandiserChatPage(); break;
-    case 'route-history': loadRouteHistoryPage(); break;
+    case 'chat': loadChatPage(); break;
     case 'dashboard': loadDashboardPage(); break;
     case 'approvals': loadApprovalsPage(); break;
     case 'pendientes': loadPendientesPage(); break;
@@ -1194,7 +1193,7 @@ const PAIR_FLAG_LABELS = {
 };
 
 // Side-by-side before/after review of every góndola, with quality flags.
-function renderPairsReview(reports) {
+function renderPairsReview(reports, visit = null) {
   const sections = Object.entries(reports).filter(([, r]) => r.pairs.length).map(([segment, report]) => {
     const skuName = id => report.skus.find(s => s.id === id)?.name || `SKU ${id}`;
     return `<div class="cajas-section">
@@ -1211,10 +1210,25 @@ function renderPairsReview(reports) {
           </div>
           <div class="skr-pair-skus">${p.sku_ids.map(id => escapeHtml(skuName(id))).join(' · ')}</div>
           ${p.flags.map(f => `<div class="skr-pair-flag">⚠ ${PAIR_FLAG_LABELS[f] || f}</div>`).join('')}
+          ${visit ? pairChatActions(visit, p) : ''}
         </div>`).join('')}
     </div>`;
   }).join('');
   return sections;
+}
+
+// "Comment" and "mark on photo" for each photo of a góndola, sent to the visit's route chat.
+function pairChatActions(visit, pair) {
+  const store = escapeHtml((visit.store?.name || '').replace(/'/g, "\\'"));
+  const btns = (photo, type, label) => {
+    if (!photo) return '';
+    const args = `${visit.id}, ${visit.store_id}, '${store}', ${photo.id}, '${type}', '${pair.group_id}', '${escapeHtml(photo.url)}', '${photo.captured_at || ''}'`;
+    return `<div class="pair-chat-group"><span>${label}</span>
+      <button type="button" class="btn btn-outline btn-sm" onclick="commentOnImage(${args})">💬 Comentar</button>
+      <button type="button" class="btn btn-outline btn-sm" onclick="annotatePhoto({visitId: ${visit.id}, storeId: ${visit.store_id}, storeName: '${store}', photoId: ${photo.id}, photoType: '${type}', gondolaGroupId: '${pair.group_id}', photoUrl: '${escapeHtml(photo.url)}', capturedAt: '${photo.captured_at || ''}'})">✏️ Marcar en la foto</button>
+    </div>`;
+  };
+  return `<div class="pair-chat-actions">${btns(pair.antes, 'BEFORE', 'Antes')}${btns(pair.despues, 'AFTER', 'Después')}</div>`;
 }
 
 async function loadCajasReports(visitId, summaries) {
@@ -1380,7 +1394,7 @@ async function showVisitDetail(visitId, highlightGroupId = null, highlightPhotoT
 
         // Build annotate button for before photo
         const beforeAnnotateBtn = group.before ? `
-          <button class="photo-action-btn btn-annotate" onclick="event.stopPropagation(); openAnnotationEditor({
+          <button class="photo-action-btn btn-annotate" onclick="event.stopPropagation(); annotatePhoto({
             visitId: ${visitId},
             storeId: ${storeId},
             storeName: '${storeName.replace(/'/g, "\\'")}',
@@ -1389,7 +1403,7 @@ async function showVisitDetail(visitId, highlightGroupId = null, highlightPhotoT
             gondolaGroupId: '${groupId}',
             photoUrl: '${group.before.file_path}',
             capturedAt: '${group.before.captured_at || ''}',
-            routeId: chatState.routeId
+            routeId: null
           })">
             <span>✏️</span> Anotar
           </button>
@@ -1408,7 +1422,7 @@ async function showVisitDetail(visitId, highlightGroupId = null, highlightPhotoT
 
         // Build annotate button for after photo
         const afterAnnotateBtn = group.after ? `
-          <button class="photo-action-btn btn-annotate" onclick="event.stopPropagation(); openAnnotationEditor({
+          <button class="photo-action-btn btn-annotate" onclick="event.stopPropagation(); annotatePhoto({
             visitId: ${visitId},
             storeId: ${storeId},
             storeName: '${storeName.replace(/'/g, "\\'")}',
@@ -1417,7 +1431,7 @@ async function showVisitDetail(visitId, highlightGroupId = null, highlightPhotoT
             gondolaGroupId: '${groupId}',
             photoUrl: '${group.after.file_path}',
             capturedAt: '${group.after.captured_at || ''}',
-            routeId: chatState.routeId
+            routeId: null
           })">
             <span>✏️</span> Anotar
           </button>
@@ -1513,11 +1527,12 @@ async function loadVisitCajasDetail(v) {
     el.innerHTML = `
       <div class="summary-item"><span>Estado:</span><span>${submitted ? 'Enviada' : 'En progreso'}${v.end_time ? ' · ' + formatPrDate(v.end_time + 'Z', { dateStyle: 'medium', timeStyle: 'short' }) : ''}</span></div>
       ${renderCajasSummary(reports, summaries)}
-      ${renderPairsReview(reports)}
+      ${renderPairsReview(reports, v)}
       <div id="visit-comm-detail"></div>
       <div style="margin-top:8px;"><strong>Observaciones de la visita</strong><div>${notes}</div></div>
       <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap;">
         ${isAdmin && submitted ? '<button class="btn btn-outline btn-sm" onclick="startCajasEdit()">✏️ Editar conteos</button>' : ''}
+        <button class="btn btn-primary btn-sm" onclick="askAboutVisit(${v.id}, ${v.store_id}, '${escapeHtml((v.store?.name || '').replace(/'/g, "\\'"))}')">💬 Preguntar sobre esta visita</button>
         <button class="btn btn-outline btn-sm" onclick="showCajasHistory(${v.id})">Historial de cambios</button>
       </div>
       <div id="visit-cajas-history"></div>`;
@@ -1668,319 +1683,6 @@ function openDashboardVisit(visitId) {
 // ══════════════════════════════════════════════════════════════════════════
 // ═══ ROUTE HISTORY PAGE (Admin Visit Administration) ══════════════════════
 // ══════════════════════════════════════════════════════════════════════════
-
-let routeHistoryState = {
-  visits: [],
-  currentIndex: 0,
-  touchStartX: 0,
-  touchCurrentX: 0,
-  isDragging: false,
-};
-
-async function loadRouteHistoryPage() {
-  if (getUserRole() !== 'admin') return;
-
-  const loading = document.getElementById('visit-loading');
-  const empty = document.getElementById('visit-empty');
-  const swiper = document.getElementById('visit-swiper');
-  const navHint = document.getElementById('visit-nav-hint');
-
-  loading.style.display = 'flex';
-  empty.style.display = 'none';
-  swiper.style.display = 'none';
-  navHint.style.display = 'none';
-
-  try {
-    const visits = await apiGet('/visits/?status=submitted&limit=50');
-    routeHistoryState.visits = visits;
-    routeHistoryState.currentIndex = 0;
-
-    if (visits.length === 0) {
-      loading.style.display = 'none';
-      empty.style.display = 'flex';
-      return;
-    }
-
-    // Fetch work items for each visit
-    for (const visit of visits) {
-      try {
-        visit.workItems = await apiGet(`/work-items/visit/${visit.id}`);
-      } catch (e) {
-        visit.workItems = [];
-      }
-    }
-
-    renderVisitCards();
-    initVisitSwiper();
-
-    loading.style.display = 'none';
-    swiper.style.display = 'block';
-    navHint.style.display = 'flex';
-    updateVisitCounter();
-  } catch (err) {
-    loading.style.display = 'none';
-    empty.style.display = 'flex';
-    toast('Error cargando visitas');
-  }
-}
-
-function renderVisitCards() {
-  const track = document.getElementById('visit-swiper-track');
-  track.innerHTML = routeHistoryState.visits.map((visit, index) => renderVisitCard(visit, index)).join('');
-}
-
-function renderVisitCard(visit, index) {
-  const storeName = visit.store?.name || 'Tienda Desconocida';
-  const submissionDate = new Date(visit.end_time || visit.start_time);
-  const dateStr = submissionDate.toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' });
-  const timeStr = submissionDate.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });
-  const userName = visit.user?.full_name || 'Usuario';
-
-  // Find arrival photo
-  const arrivalPhoto = visit.photos?.find(p => p.photo_type === 'arrival_proof');
-
-  // Group work items by segment
-  const segments = { produce: [], provisiones: [], congelados: [] };
-  (visit.workItems || []).forEach(wi => {
-    if (segments[wi.segment]) {
-      segments[wi.segment].push(wi);
-    }
-  });
-
-  return `
-    <div class="visit-card" data-index="${index}">
-      <!-- Visit Header -->
-      <div class="visit-header">
-        <h2 class="visit-store-name">${storeName}</h2>
-        <div class="visit-meta">
-          <span class="visit-merchandiser">${userName}</span>
-          <span class="visit-datetime">${dateStr} • ${timeStr}</span>
-        </div>
-      </div>
-
-      <!-- Arrival Photo Section -->
-      ${arrivalPhoto ? `
-        <div class="arrival-photo-section">
-          <div class="section-title" onclick="toggleArrivalPhoto(this)">
-            <span>Foto de Llegada</span>
-            <span class="collapse-icon">▼</span>
-          </div>
-          <div class="arrival-photo-container">
-            <img src="${arrivalPhoto.file_path}" alt="Llegada" class="arrival-photo" onclick="openImageViewer('${arrivalPhoto.file_path}')">
-          </div>
-        </div>
-      ` : ''}
-
-      <!-- Segments -->
-      ${renderSegmentSection('produce', 'Produce', segments.produce)}
-      ${renderSegmentSection('provisiones', 'Provisiones', segments.provisiones)}
-      ${renderSegmentSection('congelados', 'Congelados', segments.congelados)}
-
-      <!-- Visit Notes -->
-      ${visit.notes ? `
-        <div class="visit-notes-section">
-          <div class="section-title">Notas de Visita</div>
-          <p class="visit-notes-text">${visit.notes}</p>
-        </div>
-      ` : ''}
-    </div>
-  `;
-}
-
-function renderSegmentSection(segment, label, workItems) {
-  if (workItems.length === 0) return '';
-
-  const photoPairs = workItems
-    .filter(wi => wi.before_photo || wi.after_photo)
-    .map(wi => renderPhotoPair(wi))
-    .join('');
-
-  const skuActions = workItems
-    .flatMap(wi => wi.sku_actions || [])
-    .map(action => renderSKUAction(action))
-    .join('');
-
-  const conditions = workItems.find(wi =>
-    wi.prices_on_gondola !== null ||
-    wi.pop_material_present !== null ||
-    wi.product_presentable !== null ||
-    wi.gondola_space_gained !== null
-  );
-
-  return `
-    <div class="segment-section segment-${segment}">
-      <div class="segment-header">${label}</div>
-
-      ${photoPairs ? `
-        <div class="photo-pairs-container">
-          <div class="subsection-title">Fotos Antes/Después</div>
-          <div class="photo-pair-grid">
-            ${photoPairs}
-          </div>
-        </div>
-      ` : ''}
-
-      ${skuActions ? `
-        <div class="sku-actions-container">
-          <div class="subsection-title">SKUs Trabajados</div>
-          <div class="sku-action-list">
-            ${skuActions}
-          </div>
-        </div>
-      ` : ''}
-
-      ${conditions ? `
-        <div class="conditions-container">
-          <div class="subsection-title">Condiciones</div>
-          <div class="conditions-list">
-            ${renderConditionItem('Precios en Góndola', conditions.prices_on_gondola)}
-            ${renderConditionItem('Material POP', conditions.pop_material_present)}
-            ${renderConditionItem('Producto Presentable', conditions.product_presentable)}
-            ${renderConditionItem('Espacio en Góndola', conditions.gondola_space_gained)}
-          </div>
-          ${conditions.condition_notes ? `<p class="condition-notes">${conditions.condition_notes}</p>` : ''}
-        </div>
-      ` : ''}
-    </div>
-  `;
-}
-
-function renderPhotoPair(workItem) {
-  const beforeSrc = workItem.before_photo?.file_path || '';
-  const afterSrc = workItem.after_photo?.file_path || '';
-
-  return `
-    <div class="photo-pair">
-      <div class="photo-slot ${beforeSrc ? '' : 'empty'}">
-        ${beforeSrc ? `
-          <img src="${beforeSrc}" alt="Antes" onclick="openImageViewer('${beforeSrc}')">
-          <span class="photo-label">Antes</span>
-        ` : '<span class="photo-empty">Sin foto</span>'}
-      </div>
-      <div class="photo-slot ${afterSrc ? '' : 'empty'}">
-        ${afterSrc ? `
-          <img src="${afterSrc}" alt="Después" onclick="openImageViewer('${afterSrc}')">
-          <span class="photo-label">Después</span>
-        ` : '<span class="photo-empty">Sin foto</span>'}
-      </div>
-    </div>
-  `;
-}
-
-function renderSKUAction(action) {
-  const sku = action.sku || {};
-  const estado = action.estado_gondola || '-';
-  const trabajo = action.trabajo ? action.trabajo.split(',').join(', ') : '-';
-
-  return `
-    <div class="sku-action-item">
-      <div class="sku-name">${sku.name || 'SKU'}</div>
-      <div class="sku-details">
-        <span class="sku-estado">Estado: ${estado}</span>
-        <span class="sku-trabajo">Trabajo: ${trabajo}</span>
-      </div>
-    </div>
-  `;
-}
-
-function renderConditionItem(label, value) {
-  if (value === null || value === undefined) return '';
-  const icon = value ? '✓' : '✗';
-  const cls = value ? 'condition-yes' : 'condition-no';
-  return `<div class="condition-item ${cls}"><span class="condition-icon">${icon}</span> ${label}</div>`;
-}
-
-function toggleArrivalPhoto(el) {
-  const section = el.closest('.arrival-photo-section');
-  section.classList.toggle('collapsed');
-}
-
-// ── Visit Swiper Navigation ─────────────────────────────────────────────────
-
-function initVisitSwiper() {
-  const swiper = document.getElementById('visit-swiper');
-  const track = document.getElementById('visit-swiper-track');
-
-  swiper.addEventListener('touchstart', handleSwiperTouchStart, { passive: true });
-  swiper.addEventListener('touchmove', handleSwiperTouchMove, { passive: false });
-  swiper.addEventListener('touchend', handleSwiperTouchEnd);
-
-  // Keyboard navigation
-  document.addEventListener('keydown', handleSwiperKeydown);
-
-  goToVisit(0);
-}
-
-function handleSwiperTouchStart(e) {
-  routeHistoryState.touchStartX = e.touches[0].clientX;
-  routeHistoryState.touchCurrentX = routeHistoryState.touchStartX;
-  routeHistoryState.isDragging = true;
-}
-
-function handleSwiperTouchMove(e) {
-  if (!routeHistoryState.isDragging) return;
-
-  routeHistoryState.touchCurrentX = e.touches[0].clientX;
-  const diff = routeHistoryState.touchCurrentX - routeHistoryState.touchStartX;
-  const track = document.getElementById('visit-swiper-track');
-  const cardWidth = document.getElementById('visit-swiper').offsetWidth;
-  const baseOffset = -routeHistoryState.currentIndex * cardWidth;
-
-  track.style.transition = 'none';
-  track.style.transform = `translateX(${baseOffset + diff}px)`;
-}
-
-function handleSwiperTouchEnd(e) {
-  if (!routeHistoryState.isDragging) return;
-  routeHistoryState.isDragging = false;
-
-  const diff = routeHistoryState.touchCurrentX - routeHistoryState.touchStartX;
-  const threshold = 80;
-
-  if (diff < -threshold && routeHistoryState.currentIndex < routeHistoryState.visits.length - 1) {
-    goToVisit(routeHistoryState.currentIndex + 1);
-  } else if (diff > threshold && routeHistoryState.currentIndex > 0) {
-    goToVisit(routeHistoryState.currentIndex - 1);
-  } else {
-    goToVisit(routeHistoryState.currentIndex);
-  }
-}
-
-function handleSwiperKeydown(e) {
-  const page = document.getElementById('page-route-history');
-  if (!page.classList.contains('active')) return;
-
-  if (e.key === 'ArrowLeft') {
-    goToVisit(Math.max(0, routeHistoryState.currentIndex - 1));
-  } else if (e.key === 'ArrowRight') {
-    goToVisit(Math.min(routeHistoryState.visits.length - 1, routeHistoryState.currentIndex + 1));
-  }
-}
-
-function goToVisit(index) {
-  routeHistoryState.currentIndex = index;
-  const track = document.getElementById('visit-swiper-track');
-  const cardWidth = document.getElementById('visit-swiper').offsetWidth;
-
-  track.style.transition = 'transform 0.3s ease-out';
-  track.style.transform = `translateX(${-index * cardWidth}px)`;
-
-  updateVisitCounter();
-}
-
-function updateVisitCounter() {
-  const counter = document.getElementById('visit-counter');
-  const total = routeHistoryState.visits.length;
-  const current = routeHistoryState.currentIndex + 1;
-  counter.textContent = `${current} / ${total}`;
-
-  const leftHint = document.querySelector('.swipe-hint-left');
-  const rightHint = document.querySelector('.swipe-hint-right');
-  if (leftHint) leftHint.style.opacity = routeHistoryState.currentIndex > 0 ? '1' : '0.3';
-  if (rightHint) rightHint.style.opacity = routeHistoryState.currentIndex < total - 1 ? '1' : '0.3';
-}
-
-// ── Image Viewer Modal ──────────────────────────────────────────────────────
 
 let imageViewerState = {
   scale: 1,
@@ -2863,9 +2565,62 @@ function renderRoutesTable() {
         <td>
           ${r.merchandiser ? `<span class="status-active">Asignado</span>` : `<span class="status-inactive">Sin asignar</span>`}
         </td>
+        <td>
+          <div class="meta">${[r.merchandiser?.full_name, ...r.chat_members.filter(m => m.id !== r.merchandiser?.id).map(m => m.full_name)].filter(Boolean).map(escapeHtml).join(', ') || '—'}</div>
+          <button class="btn btn-outline btn-sm" onclick="editRouteMembers(${r.id})">Editar miembros</button>
+        </td>
       </tr>
     `;
   }).join('');
+}
+
+// Chat members of a route: anyone besides the assigned merchandiser (admins see all chats anyway).
+async function editRouteMembers(routeId) {
+  const route = adminRoutes.routes.find(r => r.id === routeId);
+  let users;
+  try {
+    users = (await apiGet('/users/')).filter(u => u.is_active !== false && u.role !== 'admin');
+  } catch (err) {
+    toast('Error cargando usuarios: ' + err.message);
+    return;
+  }
+  const current = new Set(route.chat_members.map(m => m.id));
+  let el = document.getElementById('route-members-dialog');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'route-members-dialog';
+    el.className = 'skr-sheet';
+    document.body.appendChild(el);
+  }
+  el.innerHTML = `
+    <div class="skr-sheet-inner" role="dialog" aria-modal="true" aria-labelledby="route-members-title">
+      <div class="skr-sheet-head"><h3 id="route-members-title">Miembros del chat · Ruta ${escapeHtml(route.name)}</h3>
+        <button class="skr-icon-btn" aria-label="Cerrar" onclick="document.getElementById('route-members-dialog').hidden = true">✕</button></div>
+      <p class="skr-sheet-hint">Los miembros pueden leer y escribir en el chat de esta ruta.
+        ${route.merchandiser ? `${escapeHtml(route.merchandiser.full_name)} ya está incluido como mercaderista asignado.` : ''}
+        Los administradores ven todos los chats.</p>
+      <ul class="skr-sheet-list">${users.filter(u => u.id !== route.merchandiser?.id).map(u => `
+        <li><label class="skr-check"><input type="checkbox" value="${u.id}" ${current.has(u.id) ? 'checked' : ''}>
+          <span class="skr-check-text"><span class="skr-check-name">${escapeHtml(u.full_name)}</span>
+          <span class="skr-check-code">${escapeHtml(u.role)}</span></span></label></li>`).join('')}</ul>
+      <div class="skr-sheet-foot">
+        <button class="skr-btn-ghost" onclick="document.getElementById('route-members-dialog').hidden = true">Cancelar</button>
+        <button class="skr-save is-ready" onclick="saveRouteMembers(${routeId})">Guardar</button>
+      </div>
+    </div>`;
+  el.hidden = false;
+}
+
+async function saveRouteMembers(routeId) {
+  const ids = [...document.querySelectorAll('#route-members-dialog input:checked')].map(i => parseInt(i.value, 10));
+  try {
+    await apiPut(`/routes/${routeId}/members`, { user_ids: ids });
+    document.getElementById('route-members-dialog').hidden = true;
+    toast('Miembros actualizados');
+    loadAdminRoutes();
+  } catch (err) {
+    toast('Error: ' + err.message);
+  }
 }
 
 async function assignMerchandiserToRoute(routeId, merchandiserId) {
@@ -3206,1011 +2961,6 @@ document.addEventListener('click', (e) => {
 
 
 // ══════════════════════════════════════════════════════════════════════════
-// ═══ REAL-TIME NOTIFICATIONS (WebSocket) ══════════════════════════════════
-// ══════════════════════════════════════════════════════════════════════════
-
-let notificationState = {
-  ws: null,
-  connected: false,
-  reconnectAttempts: 0,
-  maxReconnectAttempts: 10,
-  reconnectDelay: 2000,
-  lastEventId: null,
-  notifications: [],  // All notifications
-  unreadCounts: {},   // { routeId: count }
-  routes: [],         // Route list for display
-  isLoading: false,   // Guard against concurrent loads
-};
-
-/**
- * Initialize WebSocket connection for real-time notifications.
- * Called when admin navigates to route-history page.
- */
-function initNotificationWebSocket() {
-  if (getUserRole() !== 'admin') return;
-  if (notificationState.ws && notificationState.connected) return;
-
-  const token = getToken();
-  if (!token) return;
-
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const host = window.location.host;
-  let wsUrl = `${protocol}//${host}/api/notifications/ws?token=${token}`;
-
-  if (notificationState.lastEventId) {
-    wsUrl += `&last_event_id=${notificationState.lastEventId}`;
-  }
-
-  try {
-    notificationState.ws = new WebSocket(wsUrl);
-
-    notificationState.ws.onopen = () => {
-      notificationState.connected = true;
-      notificationState.reconnectAttempts = 0;
-      updateWsStatus('connected');
-      console.log('WebSocket connected for notifications');
-    };
-
-    notificationState.ws.onmessage = (event) => {
-      try {
-        const message = JSON.parse(event.data);
-        handleWebSocketMessage(message);
-      } catch (e) {
-        console.error('Error parsing WebSocket message:', e);
-      }
-    };
-
-    notificationState.ws.onclose = (event) => {
-      notificationState.connected = false;
-      updateWsStatus('disconnected');
-      console.log('WebSocket disconnected:', event.code, event.reason);
-
-      // Attempt reconnection
-      if (notificationState.reconnectAttempts < notificationState.maxReconnectAttempts) {
-        const delay = notificationState.reconnectDelay * Math.pow(1.5, notificationState.reconnectAttempts);
-        notificationState.reconnectAttempts++;
-        console.log(`Reconnecting in ${delay}ms (attempt ${notificationState.reconnectAttempts})`);
-        setTimeout(initNotificationWebSocket, delay);
-      }
-    };
-
-    notificationState.ws.onerror = (error) => {
-      console.error('WebSocket error:', error);
-      updateWsStatus('error');
-    };
-
-  } catch (e) {
-    console.error('Failed to create WebSocket:', e);
-    updateWsStatus('error');
-  }
-}
-
-function closeNotificationWebSocket() {
-  if (notificationState.ws) {
-    notificationState.ws.close();
-    notificationState.ws = null;
-    notificationState.connected = false;
-  }
-}
-
-function updateWsStatus(status) {
-  const statusEl = document.getElementById('ws-status');
-  if (!statusEl) return;
-
-  switch (status) {
-    case 'connected':
-      statusEl.textContent = '● Conectado';
-      statusEl.className = 'ws-status connected';
-      break;
-    case 'disconnected':
-      statusEl.textContent = '○ Desconectado';
-      statusEl.className = 'ws-status disconnected';
-      break;
-    case 'error':
-      statusEl.textContent = '✕ Error';
-      statusEl.className = 'ws-status error';
-      break;
-    default:
-      statusEl.textContent = '◌ Conectando...';
-      statusEl.className = 'ws-status connecting';
-  }
-}
-
-function handleWebSocketMessage(message) {
-  switch (message.type) {
-    case 'connected':
-      console.log('WebSocket auth confirmed:', message.data);
-      break;
-
-    case 'notification':
-      handleNewNotification(message.data);
-      break;
-
-    case 'sync':
-      handleSyncNotifications(message.data);
-      break;
-
-    case 'pong':
-      // Keepalive response
-      break;
-
-    case 'error':
-      console.error('WebSocket error from server:', message.data?.message);
-      break;
-  }
-}
-
-function handleNewNotification(notification) {
-  // Add to local state
-  notificationState.notifications.unshift(notification);
-  notificationState.lastEventId = notification.id;
-
-  // Update unread count for route
-  const routeId = notification.route_id || 'unassigned';
-  notificationState.unreadCounts[routeId] = (notificationState.unreadCounts[routeId] || 0) + 1;
-
-  // Update UI
-  renderNotificationInPanel(notification);
-  updateUnreadBadges();
-
-  // Show toast and play sound
-  showNotificationToast(notification);
-  playNotificationSound();
-}
-
-function handleSyncNotifications(data) {
-  const notifications = data.notifications || [];
-  console.log(`Syncing ${notifications.length} missed notifications`);
-
-  // Add to local state (oldest first to maintain order)
-  notifications.reverse().forEach(n => {
-    if (!notificationState.notifications.find(existing => existing.id === n.id)) {
-      notificationState.notifications.unshift(n);
-      if (n.id > (notificationState.lastEventId || 0)) {
-        notificationState.lastEventId = n.id;
-      }
-    }
-  });
-
-  // Only re-render if user is on the route-history page
-  const pageEl = document.getElementById('page-route-history');
-  if (pageEl && pageEl.classList.contains('active')) {
-    renderAllNotificationPanels();
-    updateUnreadBadges();
-  }
-}
-
-function showNotificationToast(notification) {
-  const summary = notification.summary_data ? JSON.parse(notification.summary_data) : {};
-  const msg = `✓ ${notification.merchandiser_name} completó visita en ${notification.store_name}`;
-
-  // Create enhanced toast
-  const el = document.createElement('div');
-  el.className = 'toast notification-toast';
-  el.innerHTML = `
-    <div class="toast-icon">📋</div>
-    <div class="toast-content">
-      <div class="toast-title">Nueva Visita Completada</div>
-      <div class="toast-body">${notification.store_name}</div>
-      <div class="toast-meta">${notification.merchandiser_name} · ${notification.route_name || 'Sin ruta'}</div>
-    </div>
-  `;
-  el.onclick = () => {
-    el.remove();
-    showVisitDetail(notification.visit_id);
-  };
-  document.body.appendChild(el);
-  setTimeout(() => el.remove(), 5000);
-}
-
-function playNotificationSound() {
-  // Simple beep using Web Audio API
-  try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const oscillator = ctx.createOscillator();
-    const gain = ctx.createGain();
-    oscillator.connect(gain);
-    gain.connect(ctx.destination);
-    oscillator.frequency.value = 800;
-    oscillator.type = 'sine';
-    gain.gain.value = 0.1;
-    oscillator.start();
-    oscillator.stop(ctx.currentTime + 0.1);
-  } catch (e) {
-    // Audio not supported
-  }
-}
-
-// ── Notification Panel Rendering ──────────────────────────────────────────
-
-async function loadNotificationPanels() {
-  const grid = document.getElementById('route-notification-grid');
-  if (!grid) return;
-
-  // Prevent concurrent loads - abort if already loading
-  if (notificationState.isLoading) {
-    console.log('loadNotificationPanels already in progress, skipping');
-    return;
-  }
-  notificationState.isLoading = true;
-
-  grid.innerHTML = '<p class="meta">Cargando rutas...</p>';
-
-  try {
-    // Load routes and notification counts
-    const [routes, countsData] = await Promise.all([
-      apiGet('/routes/'),
-      apiGet('/notifications/counts'),
-    ]);
-
-    // Guard: check if we're still on the route-history page
-    const pageEl = document.getElementById('page-route-history');
-    if (!pageEl || !pageEl.classList.contains('active')) {
-      console.log('User navigated away during load, aborting');
-      notificationState.isLoading = false;
-      return;
-    }
-
-    notificationState.routes = routes;
-
-    // Store unread counts
-    countsData.by_route?.forEach(rc => {
-      notificationState.unreadCounts[rc.route_id || 'unassigned'] = rc.unread_count;
-    });
-
-    // Filter to only show Norte route
-    const norteRoute = routes.find(r => r.name === 'Norte');
-    const filteredRoutes = norteRoute ? [norteRoute] : routes.slice(0, 1);
-    notificationState.routes = filteredRoutes;
-
-    // Render single Norte panel
-    grid.innerHTML = filteredRoutes.map(r => `
-      <div class="notification-panel notification-panel-single" id="notification-panel-${r.id}">
-        <div class="notification-panel-header">
-          <div class="panel-route-name">${r.name}</div>
-          <span class="notification-badge" id="badge-${r.id}" style="display:none;">0</span>
-        </div>
-        <div class="notification-panel-actions">
-          <button class="btn btn-xs" onclick="markRouteNotificationsRead(${r.id})">Marcar leídas</button>
-        </div>
-        <div class="notification-list" id="notification-list-${r.id}">
-          <p class="meta">Cargando...</p>
-        </div>
-      </div>
-    `).join('');
-
-    // Load notifications for each route
-    await loadAllRouteNotifications();
-
-    // Update badges
-    updateUnreadBadges();
-
-    // Initialize WebSocket for notifications
-    initNotificationWebSocket();
-
-    // Initialize route chat
-    initRouteChat();
-
-  } catch (err) {
-    console.error('Error loading notification panels:', err);
-    grid.innerHTML = '<p class="meta" style="color:var(--danger);">Error cargando notificaciones.</p>';
-  } finally {
-    notificationState.isLoading = false;
-  }
-}
-
-async function loadAllRouteNotifications() {
-  // Load recent notifications (both read and unread to preserve history)
-  try {
-    const notifications = await apiGet('/notifications/?limit=100');
-    notificationState.notifications = notifications;
-
-    if (notifications.length > 0) {
-      notificationState.lastEventId = Math.max(...notifications.map(n => n.id));
-    }
-
-    renderAllNotificationPanels();
-  } catch (err) {
-    console.error('Error loading notifications:', err);
-    // Re-render panels with empty state rather than leaving "Cargando..."
-    notificationState.notifications = [];
-    renderAllNotificationPanels();
-  }
-}
-
-function renderAllNotificationPanels() {
-  // Safety check: don't render if routes array is empty
-  if (!notificationState.routes || notificationState.routes.length === 0) {
-    console.warn('No routes available for rendering notification panels');
-    return;
-  }
-
-  // Group notifications by route
-  const byRoute = {};
-
-  notificationState.notifications.forEach(n => {
-    const key = n.route_id || 'unassigned';
-    if (!byRoute[key]) byRoute[key] = [];
-    byRoute[key].push(n);
-  });
-
-  // Render each route's notifications (Norte only)
-  notificationState.routes.forEach(r => {
-    const notifications = byRoute[r.id] || [];
-    renderNotificationList(r.id, notifications);
-  });
-}
-
-function renderNotificationList(routeId, notifications) {
-  const listEl = document.getElementById(`notification-list-${routeId}`);
-  if (!listEl) {
-    // DOM element not found - may occur during rapid tab switching
-    console.warn(`notification-list-${routeId} not found, skipping render`);
-    return;
-  }
-
-  if (notifications.length === 0) {
-    listEl.innerHTML = '<p class="meta notification-empty">Sin notificaciones nuevas</p>';
-    return;
-  }
-
-  listEl.innerHTML = notifications.slice(0, 20).map(n => renderNotificationItem(n)).join('');
-}
-
-function renderNotificationItem(n) {
-  const summary = n.summary_data ? JSON.parse(n.summary_data) : {};
-  const time = n.event_time ? formatTimeAgo(new Date(n.event_time)) : '';
-  const isNew = !n.is_read;
-
-  return `
-    <div class="notification-item ${isNew ? 'unread' : ''}" data-notification-id="${n.id}" onclick="viewNotification(${n.id}, ${n.visit_id})">
-      <div class="notification-item-header">
-        <span class="notification-store">${n.store_name}</span>
-        <span class="notification-time">${time}</span>
-      </div>
-      <div class="notification-merchandiser">${n.merchandiser_name}</div>
-      <div class="notification-summary">
-        ${summary.photo_count ? `📷 ${summary.photo_count}` : ''}
-        ${summary.sku_actions_count ? `· 📦 ${summary.sku_actions_count} SKUs` : ''}
-      </div>
-    </div>
-  `;
-}
-
-function renderNotificationInPanel(notification) {
-  const routeId = notification.route_id || 'unassigned';
-  const listEl = document.getElementById(`notification-list-${routeId}`);
-  if (!listEl) return;
-
-  // Remove empty message if present
-  const emptyMsg = listEl.querySelector('.notification-empty');
-  if (emptyMsg) emptyMsg.remove();
-
-  // Insert at top with animation
-  const html = renderNotificationItem(notification);
-  const wrapper = document.createElement('div');
-  wrapper.innerHTML = html;
-  const newItem = wrapper.firstElementChild;
-  newItem.classList.add('notification-new');
-
-  listEl.insertBefore(newItem, listEl.firstChild);
-
-  // Remove animation class after animation
-  setTimeout(() => newItem.classList.remove('notification-new'), 500);
-}
-
-function updateUnreadBadges() {
-  let totalUnread = 0;
-
-  // Update each route badge (Norte only)
-  notificationState.routes.forEach(r => {
-    const count = notificationState.unreadCounts[r.id] || 0;
-    totalUnread += count;
-    const badge = document.getElementById(`badge-${r.id}`);
-    if (badge) {
-      badge.textContent = count;
-      badge.style.display = count > 0 ? 'inline-flex' : 'none';
-    }
-  });
-
-  // Update total badge
-  const totalBadge = document.getElementById('total-unread-badge');
-  const markAllBtn = document.getElementById('btn-mark-all-read');
-  if (totalBadge) {
-    totalBadge.textContent = `${totalUnread} nueva${totalUnread !== 1 ? 's' : ''}`;
-    totalBadge.style.display = totalUnread > 0 ? 'inline-flex' : 'none';
-  }
-  if (markAllBtn) {
-    markAllBtn.style.display = totalUnread > 0 ? 'inline-block' : 'none';
-  }
-}
-
-// ── Notification Actions ──────────────────────────────────────────────────
-
-async function viewNotification(notificationId, visitId) {
-  // Mark as read
-  try {
-    await apiPost('/notifications/mark-read', { notification_ids: [notificationId] });
-
-    // Update local state
-    const notification = notificationState.notifications.find(n => n.id === notificationId);
-    if (notification && !notification.is_read) {
-      notification.is_read = true;
-      const routeId = notification.route_id || 'unassigned';
-      notificationState.unreadCounts[routeId] = Math.max(0, (notificationState.unreadCounts[routeId] || 0) - 1);
-      updateUnreadBadges();
-
-      // Update UI
-      const item = document.querySelector(`[data-notification-id="${notificationId}"]`);
-      if (item) item.classList.remove('unread');
-    }
-  } catch (e) {
-    // Continue even if mark-read fails
-  }
-
-  // Show visit detail
-  showVisitDetail(visitId);
-}
-
-async function markRouteNotificationsRead(routeId) {
-  try {
-    const url = routeId !== null
-      ? `/notifications/mark-all-read?route_id=${routeId}`
-      : '/notifications/mark-all-read';
-    await apiPost(url, {});
-
-    // Update local state
-    const key = routeId || 'unassigned';
-    notificationState.notifications.forEach(n => {
-      if ((n.route_id || 'unassigned') === key) {
-        n.is_read = true;
-      }
-    });
-    notificationState.unreadCounts[key] = 0;
-
-    // Update UI
-    const listEl = document.getElementById(`notification-list-${key}`);
-    if (listEl) {
-      listEl.querySelectorAll('.notification-item').forEach(el => {
-        el.classList.remove('unread');
-      });
-    }
-
-    updateUnreadBadges();
-    toast('Notificaciones marcadas como leídas');
-  } catch (e) {
-    toast('Error al marcar notificaciones');
-  }
-}
-
-async function markAllNotificationsRead() {
-  try {
-    await apiPost('/notifications/mark-all-read', {});
-
-    // Update local state
-    notificationState.notifications.forEach(n => n.is_read = true);
-    Object.keys(notificationState.unreadCounts).forEach(k => {
-      notificationState.unreadCounts[k] = 0;
-    });
-
-    // Update UI
-    document.querySelectorAll('.notification-item').forEach(el => {
-      el.classList.remove('unread');
-    });
-
-    updateUnreadBadges();
-    toast('Todas las notificaciones marcadas como leídas');
-  } catch (e) {
-    toast('Error al marcar notificaciones');
-  }
-}
-
-// ── Utility Functions ─────────────────────────────────────────────────────
-
-function formatTimeAgo(date) {
-  const now = new Date();
-  const diff = Math.floor((now - date) / 1000);
-
-  if (diff < 60) return 'ahora';
-  if (diff < 3600) return `hace ${Math.floor(diff / 60)}m`;
-  if (diff < 86400) return `hace ${Math.floor(diff / 3600)}h`;
-  return date.toLocaleDateString();
-}
-
-// ══════════════════════════════════════════════════════════════════════════
-// ═══ ROUTE CHAT (Real-time messaging) ═════════════════════════════════════
-// ══════════════════════════════════════════════════════════════════════════
-
-/**
- * Chat state management for route chat panel
- */
-let chatState = {
-  ws: null,
-  connected: false,
-  routeId: null,  // Current route ID (Norte)
-  messages: [],
-  lastMessageId: null,
-  taggedReference: null,  // Reference to attach to next message
-  reconnectAttempts: 0,
-  maxReconnectAttempts: 5,
-};
-
-/**
- * Initialize chat WebSocket when user navigates to Por Ruta page
- */
-function initChatWebSocket(routeId) {
-  if (getUserRole() !== 'admin') return;
-  if (chatState.ws && chatState.connected && chatState.routeId === routeId) return;
-
-  // Disconnect previous if different route
-  if (chatState.ws && chatState.routeId !== routeId) {
-    closeChatWebSocket();
-  }
-
-  chatState.routeId = routeId;
-
-  const token = getToken();
-  if (!token) return;
-
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const host = window.location.host;
-  let wsUrl = `${protocol}//${host}/api/chat/ws/${routeId}?token=${token}`;
-
-  if (chatState.lastMessageId) {
-    wsUrl += `&last_message_id=${chatState.lastMessageId}`;
-  }
-
-  try {
-    chatState.ws = new WebSocket(wsUrl);
-
-    chatState.ws.onopen = () => {
-      chatState.connected = true;
-      chatState.reconnectAttempts = 0;
-      updateChatWsStatus('connected', 'Conectado');
-      console.log(`Chat WebSocket connected for route ${routeId}`);
-    };
-
-    chatState.ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data);
-        handleChatWebSocketMessage(msg);
-      } catch (e) {
-        console.error('Error parsing chat WebSocket message:', e);
-      }
-    };
-
-    chatState.ws.onclose = (event) => {
-      chatState.connected = false;
-      updateChatWsStatus('disconnected', 'Desconectado');
-      console.log('Chat WebSocket closed:', event.code, event.reason);
-
-      // Auto-reconnect if not intentional close
-      if (event.code !== 1000 && chatState.reconnectAttempts < chatState.maxReconnectAttempts) {
-        const delay = Math.min(1000 * Math.pow(2, chatState.reconnectAttempts), 30000);
-        chatState.reconnectAttempts++;
-        setTimeout(() => {
-          if (document.getElementById('page-route-history')?.classList.contains('active')) {
-            initChatWebSocket(routeId);
-          }
-        }, delay);
-      }
-    };
-
-    chatState.ws.onerror = (error) => {
-      console.error('Chat WebSocket error:', error);
-      updateChatWsStatus('error', 'Error');
-    };
-
-  } catch (e) {
-    console.error('Failed to create chat WebSocket:', e);
-  }
-}
-
-function closeChatWebSocket() {
-  if (chatState.ws) {
-    chatState.ws.close(1000, 'User navigated away');
-    chatState.ws = null;
-  }
-  chatState.connected = false;
-}
-
-function updateChatWsStatus(status, text) {
-  const statusEl = document.getElementById('chat-ws-status');
-  if (statusEl) {
-    statusEl.textContent = text;
-    statusEl.className = 'chat-ws-status ' + status;
-  }
-}
-
-/**
- * Handle incoming WebSocket messages
- */
-function handleChatWebSocketMessage(msg) {
-  switch (msg.type) {
-    case 'connected':
-      console.log('Chat connected:', msg.data);
-      break;
-
-    case 'chat_message':
-      handleIncomingChatMessage(msg.data);
-      break;
-
-    case 'chat_sync':
-      // Sync missed messages on reconnect
-      if (msg.data.messages && msg.data.messages.length > 0) {
-        msg.data.messages.forEach(m => {
-          if (!chatState.messages.find(existing => existing.id === m.id)) {
-            chatState.messages.push(m);
-          }
-        });
-        chatState.messages.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
-        renderChatMessages();
-      }
-      break;
-
-    case 'pong':
-      // Keepalive response
-      break;
-
-    default:
-      console.log('Unknown chat message type:', msg.type);
-  }
-}
-
-/**
- * Handle incoming chat message
- */
-function handleIncomingChatMessage(message) {
-  // Add to state
-  chatState.messages.push(message);
-  chatState.lastMessageId = message.id;
-
-  // Render the new message
-  renderNewChatMessage(message);
-
-  // Mark as read if from other user
-  const currentUserId = getUserId();
-  if (message.sender_user_id !== currentUserId) {
-    markChatMessagesRead([message.id]);
-  }
-}
-
-/**
- * Load chat messages for current route
- */
-async function loadChatMessages(routeId) {
-  try {
-    const messages = await apiGet(`/chat/routes/${routeId}/messages?limit=50`);
-    chatState.messages = messages.reverse();  // API returns newest first
-    if (messages.length > 0) {
-      chatState.lastMessageId = Math.max(...messages.map(m => m.id));
-    }
-    renderChatMessages();
-  } catch (e) {
-    console.error('Error loading chat messages:', e);
-  }
-}
-
-/**
- * Render all chat messages
- */
-function renderChatMessages() {
-  const container = document.getElementById('chat-messages');
-  if (!container) return;
-
-  const currentUserId = getUserId();
-
-  if (chatState.messages.length === 0) {
-    container.innerHTML = `
-      <div class="chat-empty-state">
-        <p>No hay mensajes aún</p>
-        <p class="meta">Los mensajes aparecerán aquí en tiempo real</p>
-      </div>
-    `;
-    return;
-  }
-
-  let html = '';
-  let lastDate = null;
-
-  chatState.messages.forEach(msg => {
-    const msgDate = new Date(msg.created_at).toLocaleDateString();
-    if (msgDate !== lastDate) {
-      html += `<div class="chat-date-separator"><span>${msgDate}</span></div>`;
-      lastDate = msgDate;
-    }
-    html += renderChatMessage(msg, currentUserId);
-  });
-
-  container.innerHTML = html;
-
-  // Scroll to bottom
-  container.scrollTop = container.scrollHeight;
-}
-
-/**
- * Render a single chat message
- */
-function renderChatMessage(msg, currentUserId) {
-  const isSent = msg.sender_user_id === currentUserId;
-  const time = new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-  let referenceHtml = '';
-  if (msg.message_type === 'TAGGED_REFERENCE' && msg.ref_photo_url) {
-    referenceHtml = `
-      <div class="chat-message-reference" onclick="navigateToTaggedPhoto(${msg.ref_visit_id}, '${msg.ref_gondola_group_id || ''}', '${msg.ref_photo_type || ''}')">
-        <div class="reference-preview-row">
-          <img class="reference-preview-thumbnail" src="${msg.ref_photo_url}" alt="Reference">
-          <div class="reference-preview-info">
-            <span class="reference-preview-store">${msg.ref_store_name || 'Tienda'}</span>
-            <span class="reference-preview-meta">${msg.ref_photo_type || 'Photo'}</span>
-            <span class="reference-preview-badge">${msg.ref_photo_type === 'BEFORE' ? 'Antes' : 'Después'}</span>
-          </div>
-        </div>
-      </div>
-    `;
-  }
-
-  // Handle annotated reference messages
-  if (msg.message_type === 'ANNOTATED_REFERENCE') {
-    const previewUrl = msg.ref_annotation_preview_url || msg.ref_photo_url;
-    referenceHtml = `
-      <div class="chat-message-annotation" onclick="navigateToTaggedPhoto(${msg.ref_visit_id}, '${msg.ref_gondola_group_id || ''}', '${msg.ref_photo_type || ''}')">
-        <div class="annotation-image-container">
-          <img class="annotation-image" src="${previewUrl}" alt="Imagen anotada">
-          <span class="annotation-badge">${msg.ref_photo_type === 'BEFORE' ? 'ANTES' : 'DESPUÉS'}</span>
-        </div>
-        <div class="annotation-meta">
-          <strong>${msg.ref_store_name || 'Tienda'}</strong>
-        </div>
-      </div>
-    `;
-  }
-
-  return `
-    <div class="chat-message ${isSent ? 'sent' : 'received'}" data-message-id="${msg.id}">
-      ${!isSent ? `<div class="chat-message-sender">${msg.sender_name || 'Usuario'}</div>` : ''}
-      <div class="chat-message-bubble">
-        ${referenceHtml}
-        ${escapeHtml(msg.text)}
-      </div>
-      <div class="chat-message-meta">${time}</div>
-    </div>
-  `;
-}
-
-/**
- * Render a new message (append to list)
- */
-function renderNewChatMessage(msg) {
-  const container = document.getElementById('chat-messages');
-  if (!container) return;
-
-  // Remove empty state if present
-  const emptyState = container.querySelector('.chat-empty-state');
-  if (emptyState) emptyState.remove();
-
-  const currentUserId = getUserId();
-  const html = renderChatMessage(msg, currentUserId);
-
-  const wrapper = document.createElement('div');
-  wrapper.innerHTML = html;
-  const newEl = wrapper.firstElementChild;
-
-  container.appendChild(newEl);
-
-  // Scroll to bottom
-  container.scrollTop = container.scrollHeight;
-}
-
-/**
- * Send a chat message
- */
-async function sendChatMessage() {
-  const input = document.getElementById('chat-input');
-  const text = input?.value?.trim();
-
-  if (!text) return;
-  if (!chatState.routeId) {
-    toast('No hay ruta seleccionada');
-    return;
-  }
-
-  const messageData = {
-    route_id: chatState.routeId,
-    text: text,
-    message_type: chatState.taggedReference ? 'TAGGED_REFERENCE' : 'TEXT',
-  };
-
-  if (chatState.taggedReference) {
-    messageData.reference = chatState.taggedReference;
-  }
-
-  // Send via WebSocket if connected, otherwise via REST
-  if (chatState.ws && chatState.connected) {
-    chatState.ws.send(JSON.stringify({
-      type: 'send_message',
-      data: messageData
-    }));
-    // Clear input immediately (message will appear via WebSocket)
-    input.value = '';
-    clearTaggedReference();
-  } else {
-    // Fallback to REST API
-    try {
-      const response = await apiPost(`/chat/routes/${chatState.routeId}/messages`, messageData);
-      input.value = '';
-      clearTaggedReference();
-      // Manually add message to state and render
-      handleIncomingChatMessage(response);
-    } catch (e) {
-      toast('Error al enviar mensaje');
-    }
-  }
-}
-
-/**
- * Mark messages as read
- */
-async function markChatMessagesRead(messageIds) {
-  if (!chatState.routeId || messageIds.length === 0) return;
-
-  if (chatState.ws && chatState.connected) {
-    chatState.ws.send(JSON.stringify({
-      type: 'mark_read',
-      data: { message_ids: messageIds }
-    }));
-  } else {
-    try {
-      await apiPost(`/chat/routes/${chatState.routeId}/messages/mark-read`, {
-        message_ids: messageIds
-      });
-    } catch (e) {
-      // Ignore errors
-    }
-  }
-}
-
-// ── Tagged Reference (Image Tagging) ──────────────────────────────────────
-
-/**
- * Set a tagged reference to attach to the next message
- * Called from the Visit Detail view when user clicks "Comentar en chat"
- */
-function setTaggedReference(reference) {
-  chatState.taggedReference = reference;
-
-  // Show reference preview in composer
-  const previewEl = document.getElementById('chat-reference-preview');
-  const thumbnailEl = document.getElementById('reference-thumbnail');
-  const storeEl = document.getElementById('reference-store');
-  const metaEl = document.getElementById('reference-meta');
-
-  if (previewEl && thumbnailEl && storeEl && metaEl) {
-    thumbnailEl.src = reference.photo_url || '';
-    storeEl.textContent = reference.store_name || 'Tienda';
-    metaEl.textContent = `${reference.photo_type === 'BEFORE' ? 'Foto Antes' : 'Foto Después'}`;
-    previewEl.style.display = 'block';
-  }
-
-  // Focus on chat input
-  const input = document.getElementById('chat-input');
-  if (input) input.focus();
-}
-
-/**
- * Remove the tagged reference from the composer
- */
-function removeTaggedReference() {
-  clearTaggedReference();
-}
-
-function clearTaggedReference() {
-  chatState.taggedReference = null;
-  const previewEl = document.getElementById('chat-reference-preview');
-  if (previewEl) previewEl.style.display = 'none';
-}
-
-/**
- * Navigate to a tagged photo in visit detail
- */
-function navigateToTaggedPhoto(visitId, gondolaGroupId, photoType) {
-  // Show visit detail and scroll to the specific photo
-  showVisitDetail(visitId, gondolaGroupId, photoType);
-}
-
-/**
- * Called from Visit Detail when user clicks "Comentar en chat" on an image
- */
-function commentOnImage(visitId, storeId, storeName, photoId, photoType, gondolaGroupId, photoUrl, capturedAt) {
-  const reference = {
-    visit_id: visitId,
-    store_id: storeId,
-    store_name: storeName,
-    photo_id: photoId,
-    photo_type: photoType,
-    gondola_group_id: gondolaGroupId,
-    photo_url: photoUrl,
-    captured_at: capturedAt,
-  };
-
-  setTaggedReference(reference);
-
-  // Navigate back to Por Ruta page
-  navigateTo('route-history');
-
-  toast('Referencia agregada. Escribe tu mensaje.');
-}
-
-// ── Chat Initialization ───────────────────────────────────────────────────
-
-/**
- * Initialize chat when loading route history page
- */
-function initRouteChat() {
-  // Find Norte route ID from notification state
-  const norteRoute = notificationState.routes?.find(r => r.name === 'Norte');
-  if (!norteRoute) {
-    console.log('Norte route not found, cannot initialize chat');
-    return;
-  }
-
-  chatState.routeId = norteRoute.id;
-
-  // Load existing messages
-  loadChatMessages(norteRoute.id);
-
-  // Connect WebSocket
-  initChatWebSocket(norteRoute.id);
-
-  // Setup input handling
-  setupChatInput();
-}
-
-/**
- * Setup chat input event handlers
- */
-function setupChatInput() {
-  const input = document.getElementById('chat-input');
-  if (!input) return;
-
-  // Send on Enter (but not Shift+Enter)
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      sendChatMessage();
-    }
-  });
-
-  // Auto-resize textarea
-  input.addEventListener('input', () => {
-    input.style.height = 'auto';
-    input.style.height = Math.min(input.scrollHeight, 100) + 'px';
-  });
-}
-
-/**
- * Utility: Get current user ID from auth
- */
-function getUserId() {
-  try {
-    const auth = JSON.parse(localStorage.getItem('auth') || '{}');
-    return auth.user_id;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Utility: Escape HTML to prevent XSS
- */
-function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text;
-  return div.innerHTML;
-}
-
-// ══════════════════════════════════════════════════════════════════════════
 // ═══ MERCHANDISER CHAT ════════════════════════════════════════════════════
 // ══════════════════════════════════════════════════════════════════════════
 
@@ -4231,45 +2981,135 @@ let merchChatState = {
 /**
  * Load merchandiser chat page
  */
-async function loadMerchandiserChatPage() {
-  if (getUserRole() === 'admin') return;
+// ── Route chat (everyone): one chat per route, for its merchandiser, members and admins ──
 
-  // Find the merchandiser's assigned route
+let chatTarget = null;  // { routeId, reference } set when a chat is opened from a visit or photo
+let chatRoutes = [];
+
+function getUserId() {
+  const id = parseInt(localStorage.getItem('ito_user_id'), 10);
+  return Number.isNaN(id) ? null : id;
+}
+
+function escapeHtml(text) {
+  const div = document.createElement('div');
+  div.textContent = text ?? '';
+  return div.innerHTML;
+}
+
+async function refreshChatBadge(routes = null) {
+  const badge = document.getElementById('chat-badge');
+  if (!badge) return;
   try {
-    const myRoute = await apiGet('/routes/my-route');
+    const list = routes || await apiGet('/chat/routes');
+    const n = list.reduce((t, r) => t + r.unread, 0);
+    badge.textContent = n;
+    badge.hidden = n === 0;
+  } catch (err) { /* optional */ }
+}
 
-    if (!myRoute) {
-      const container = document.getElementById('merch-chat-messages');
-      if (container) {
-        container.innerHTML = `
-          <div class="chat-empty-state">
-            <p>No tienes una ruta asignada</p>
-            <p class="meta">Contacta a tu supervisor para ser asignado a una ruta</p>
-          </div>
-        `;
-      }
-      updateMerchChatWsStatus('', 'Sin ruta');
-      return;
-    }
-
-    merchChatState.routeId = myRoute.id;
-
-    // Update header
-    const header = document.querySelector('.chat-page-header h2');
-    if (header) header.textContent = `Chat - Ruta ${myRoute.name}`;
-
-    // Load existing messages
-    await loadMerchChatMessages(myRoute.id);
-
-    // Connect WebSocket
-    initMerchChatWebSocket(myRoute.id);
-
-    // Setup input handlers
-    setupMerchChatInput();
-
-  } catch (e) {
-    console.error('Error loading merchandiser chat:', e);
+async function loadChatPage() {
+  const container = document.getElementById('merch-chat-messages');
+  try {
+    chatRoutes = await apiGet('/chat/routes');
+  } catch (err) {
+    container.innerHTML = `<div class="chat-empty-state"><p>No se pudo cargar el chat</p><p class="meta">${escapeHtml(err.message)}</p></div>`;
+    return;
   }
+  if (!chatRoutes.length) {
+    document.getElementById('chat-title').textContent = 'Chat';
+    document.getElementById('chat-route-bar').innerHTML = '';
+    document.getElementById('chat-members').textContent = '';
+    container.innerHTML = `<div class="chat-empty-state"><p>No pertenece a ninguna ruta</p>
+      <p class="meta">Pida al administrador que lo agregue a una ruta en Admin → Rutas.</p></div>`;
+    updateMerchChatWsStatus('', '');
+    return;
+  }
+  const wanted = chatTarget?.routeId || merchChatState.routeId;
+  const route = chatRoutes.find(r => r.id === wanted) || chatRoutes[0];
+  await openRouteChat(route.id);
+}
+
+async function openRouteChat(routeId) {
+  const route = chatRoutes.find(r => r.id === routeId);
+  if (merchChatState.routeId !== routeId) {
+    closeMerchChatWebSocket();
+    merchChatState.lastMessageId = null;
+    clearMerchTaggedReference();
+  }
+  merchChatState.routeId = routeId;
+  document.getElementById('chat-title').textContent = `Chat · Ruta ${route.name}`;
+  document.getElementById('chat-members').textContent = route.members.length
+    ? 'Miembros: ' + route.members.map(m => m.name).join(', ') + ' · y administradores'
+    : 'Sin mercaderistas asignados · administradores';
+  renderChatRouteBar();
+  await loadMerchChatMessages(routeId);
+  initMerchChatWebSocket(routeId);
+  setupMerchChatInput();
+  markRouteChatRead();
+  if (chatTarget?.routeId === routeId && chatTarget.reference) setMerchTaggedReference(chatTarget.reference);
+  chatTarget = null;
+}
+
+function renderChatRouteBar() {
+  const bar = document.getElementById('chat-route-bar');
+  bar.innerHTML = chatRoutes.length > 1 ? chatRoutes.map(r => `
+    <button type="button" class="chat-route-chip ${r.id === merchChatState.routeId ? 'is-active' : ''}" onclick="openRouteChat(${r.id})">
+      Ruta ${escapeHtml(r.name)}${r.unread && r.id !== merchChatState.routeId ? `<span class="nav-badge">${r.unread}</span>` : ''}
+    </button>`).join('') : '';
+}
+
+async function markRouteChatRead() {
+  const routeId = merchChatState.routeId;
+  if (!routeId || !merchChatState.lastMessageId) return;
+  try {
+    await apiPost(`/chat/routes/${routeId}/read?last_message_id=${merchChatState.lastMessageId}`, {});
+    const r = chatRoutes.find(x => x.id === routeId);
+    if (r) r.unread = 0;
+    refreshChatBadge(chatRoutes.length ? chatRoutes : null);
+  } catch (err) { /* optional */ }
+}
+
+// Opens the route chat with a visit or photo attached, ready to type the question.
+function openChatWith(routeId, reference) {
+  chatTarget = { routeId, reference };
+  closeVisitDetail();
+  navigateTo('chat');
+}
+
+async function chatRouteForVisit(visitId) {
+  try {
+    return (await apiGet(`/chat/visit-route/${visitId}`)).route_id;
+  } catch (err) {
+    toast(err.message, 5000);
+    return null;
+  }
+}
+
+async function askAboutVisit(visitId, storeId, storeName) {
+  const routeId = await chatRouteForVisit(visitId);
+  if (routeId) openChatWith(routeId, { visit_id: visitId, store_id: storeId, store_name: storeName });
+}
+
+async function commentOnImage(visitId, storeId, storeName, photoId, photoType, gondolaGroupId, photoUrl, capturedAt) {
+  const routeId = await chatRouteForVisit(visitId);
+  if (!routeId) return;
+  openChatWith(routeId, {
+    visit_id: visitId, store_id: storeId, store_name: storeName, photo_id: photoId, photo_type: photoType,
+    gondola_group_id: gondolaGroupId || null, photo_url: photoUrl, captured_at: capturedAt || null,
+  });
+}
+
+// Draw on a photo (circle/arrow/text) and send it to the visit's route chat.
+async function annotatePhoto(photoData) {
+  if (!photoData.routeId) photoData.routeId = await chatRouteForVisit(photoData.visitId);
+  if (!photoData.routeId) return;
+  openAnnotationEditor(photoData);
+}
+
+function openChatReference(visitId, photoUrl) {
+  if (photoUrl) openPhotoViewer(photoUrl);
+  else showVisitDetail(visitId);
 }
 
 /**
@@ -4389,11 +3229,7 @@ function handleIncomingMerchChatMessage(message) {
   merchChatState.lastMessageId = message.id;
   renderNewMerchChatMessage(message);
 
-  // Mark as read if from other user
-  const currentUserId = getUserId();
-  if (message.sender_user_id !== currentUserId) {
-    markMerchChatMessagesRead([message.id]);
-  }
+  if (document.getElementById('page-chat')?.classList.contains('active')) markRouteChatRead();
 }
 
 /**
@@ -4449,43 +3285,36 @@ function renderMerchChatMessages() {
 
 function renderMerchChatMessage(msg, currentUserId) {
   const isSent = msg.sender_user_id === currentUserId;
-  const time = new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
+  const time = formatPrDate(msg.created_at.endsWith('Z') ? msg.created_at : msg.created_at + 'Z',
+    { dateStyle: 'short', timeStyle: 'short' });
+  const kind = msg.ref_photo_type === 'BEFORE' ? 'Foto antes' : msg.ref_photo_type === 'AFTER' ? 'Foto después' : 'Foto';
+  const visitLink = msg.ref_visit_id
+    ? `<button type="button" class="chat-ref-link" onclick="showVisitDetail(${msg.ref_visit_id})">Ver visita →</button>` : '';
   let referenceHtml = '';
-  if (msg.message_type === 'TAGGED_REFERENCE' && msg.ref_photo_url) {
-    referenceHtml = `
-      <div class="chat-message-reference" onclick="navigateToTaggedPhotoMerch(${msg.ref_visit_id}, '${msg.ref_gondola_group_id || ''}', '${msg.ref_photo_type || ''}')">
-        <div class="reference-preview-row">
-          <img class="reference-preview-thumbnail" src="${msg.ref_photo_url}" alt="Reference">
-          <div class="reference-preview-info">
-            <span class="reference-preview-store">${msg.ref_store_name || 'Tienda'}</span>
-            <span class="reference-preview-meta">${msg.ref_photo_type || 'Photo'}</span>
-            <span class="reference-preview-badge">${msg.ref_photo_type === 'BEFORE' ? 'Antes' : 'Después'}</span>
-          </div>
-        </div>
-      </div>
-    `;
-  }
-
-  // Handle annotated reference messages
   if (msg.message_type === 'ANNOTATED_REFERENCE') {
     const previewUrl = msg.ref_annotation_preview_url || msg.ref_photo_url;
     referenceHtml = `
-      <div class="chat-message-annotation" onclick="navigateToTaggedPhotoMerch(${msg.ref_visit_id}, '${msg.ref_gondola_group_id || ''}', '${msg.ref_photo_type || ''}')">
-        <div class="annotation-image-container">
-          <img class="annotation-image" src="${previewUrl}" alt="Imagen anotada">
-          <span class="annotation-badge">${msg.ref_photo_type === 'BEFORE' ? 'ANTES' : 'DESPUÉS'}</span>
-        </div>
-        <div class="annotation-meta">
-          <strong>${msg.ref_store_name || 'Tienda'}</strong>
-        </div>
-      </div>
-    `;
+      <div class="chat-ref">
+        <button type="button" class="chat-ref-photo" onclick="openPhotoViewer('${escapeHtml(previewUrl)}', '${escapeHtml(msg.ref_store_name || '')}')">
+          <img src="${escapeHtml(previewUrl)}" alt="Foto marcada"><span>✏️ ${kind} marcada</span></button>
+        <div class="chat-ref-info"><strong>${escapeHtml(msg.ref_store_name || 'Tienda')}</strong>${visitLink}</div>
+      </div>`;
+  } else if (msg.message_type === 'TAGGED_REFERENCE' && msg.ref_photo_url) {
+    referenceHtml = `
+      <div class="chat-ref">
+        <button type="button" class="chat-ref-photo" onclick="openPhotoViewer('${escapeHtml(msg.ref_photo_url)}', '${escapeHtml(msg.ref_store_name || '')}')">
+          <img src="${escapeHtml(msg.ref_photo_url)}" alt="${kind}"><span>${kind}</span></button>
+        <div class="chat-ref-info"><strong>${escapeHtml(msg.ref_store_name || 'Tienda')}</strong>${visitLink}</div>
+      </div>`;
+  } else if (msg.message_type === 'TAGGED_REFERENCE' && msg.ref_visit_id) {
+    referenceHtml = `
+      <div class="chat-ref chat-ref-visit">
+        <div class="chat-ref-info"><span>📋 Visita</span><strong>${escapeHtml(msg.ref_store_name || 'Tienda')}</strong>${visitLink}</div>
+      </div>`;
   }
-
   return `
     <div class="chat-message ${isSent ? 'sent' : 'received'}" data-message-id="${msg.id}">
-      ${!isSent ? `<div class="chat-message-sender">${msg.sender_name || 'Supervisor'}</div>` : ''}
+      ${!isSent ? `<div class="chat-message-sender">${escapeHtml(msg.sender_name || '')}</div>` : ''}
       <div class="chat-message-bubble">
         ${referenceHtml}
         ${escapeHtml(msg.text)}
@@ -4568,21 +3397,19 @@ function markMerchChatMessagesRead(messageIds) {
 
 function setMerchTaggedReference(reference) {
   merchChatState.taggedReference = reference;
-
   const previewEl = document.getElementById('merch-chat-reference-preview');
   const thumbnailEl = document.getElementById('merch-reference-thumbnail');
-  const storeEl = document.getElementById('merch-reference-store');
-  const metaEl = document.getElementById('merch-reference-meta');
-
-  if (previewEl && thumbnailEl && storeEl && metaEl) {
-    thumbnailEl.src = reference.photo_url || '';
-    storeEl.textContent = reference.store_name || 'Tienda';
-    metaEl.textContent = `${reference.photo_type === 'BEFORE' ? 'Foto Antes' : 'Foto Después'}`;
-    previewEl.style.display = 'block';
-  }
-
+  document.getElementById('merch-reference-store').textContent = reference.store_name || 'Tienda';
+  document.getElementById('merch-reference-meta').textContent = !reference.photo_id ? 'Pregunta sobre la visita'
+    : reference.photo_type === 'BEFORE' ? 'Foto antes' : reference.photo_type === 'AFTER' ? 'Foto después' : 'Foto';
+  thumbnailEl.hidden = !reference.photo_url;
+  thumbnailEl.src = reference.photo_url || '';
+  previewEl.style.display = 'block';
   const input = document.getElementById('merch-chat-input');
-  if (input) input.focus();
+  if (input) {
+    input.placeholder = reference.photo_id ? 'Escriba su comentario sobre la foto…' : 'Escriba su pregunta sobre la visita…';
+    input.focus();
+  }
 }
 
 function removeMerchTaggedReference() {
@@ -4595,10 +3422,10 @@ function clearMerchTaggedReference() {
   if (previewEl) previewEl.style.display = 'none';
 }
 
-function navigateToTaggedPhotoMerch(visitId, gondolaGroupId, photoType) {
-  // For merchandisers, we could show a simple photo modal or navigate to history
-  toast('Ver foto en detalles de visita');
+function navigateToTaggedPhotoMerch(visitId) {
+  showVisitDetail(visitId);
 }
+
 
 /**
  * Setup merchandiser chat input handlers
@@ -4690,7 +3517,8 @@ function openAnnotationEditor(photoData) {
   annotationState.currentStroke = 4;
 
   // Update UI
-  document.getElementById('annotation-photo-type').textContent = photoData.photoType;
+  document.getElementById('annotation-photo-type').textContent =
+    photoData.photoType === 'BEFORE' ? 'Foto antes' : photoData.photoType === 'AFTER' ? 'Foto después' : photoData.photoType;
   document.getElementById('annotation-store-name').textContent = photoData.storeName || '';
 
   // Reset tool buttons
@@ -5217,9 +4045,10 @@ async function sendAnnotationToChat() {
 
     await apiPost(`/chat/routes/${routeId}/messages`, chatMessage);
 
-    toast('Anotación enviada al chat');
+    toast('Foto marcada enviada al chat');
     closeModal('modal-annotation-share');
     closeAnnotationEditor();
+    openChatWith(routeId, null);
 
   } catch (err) {
     console.error('Error sending annotation:', err);

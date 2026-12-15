@@ -4672,3 +4672,26 @@ button.skr-pair-photo { width: 100%; padding: 0; border: none; cursor: pointer; 
 .followup { display: flex; flex-direction: column; gap: 10px; }
 .followup.is-done { border: 1px solid #7CB87A; }
 .followup-done-title { margin: 20px 0 10px; font-size: 15px; color: var(--text-secondary); }
+
+/* Route chat */
+.chat-route-bar { display: flex; gap: 8px; overflow-x: auto; margin: 0 0 6px; }
+.chat-route-bar:empty { display: none; }
+.chat-route-chip {
+  flex-shrink: 0; min-height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--border);
+  background: #fff; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.chat-route-chip.is-active { background: var(--primary); border-color: var(--primary); color: #fff; }
+.chat-members { margin: 0 0 8px; font-size: 13px; }
+.chat-members:empty { display: none; }
+.chat-ref { display: flex; gap: 10px; align-items: center; margin-bottom: 6px; padding: 6px; border-radius: 10px; background: rgba(0, 0, 0, .05); }
+.chat-ref-photo { position: relative; width: 96px; height: 72px; flex-shrink: 0; padding: 0; border: none; border-radius: 8px; overflow: hidden; cursor: pointer; background: #ddd; }
+.chat-ref-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.chat-ref-photo span { position: absolute; left: 3px; bottom: 3px; padding: 1px 5px; border-radius: 4px; background: rgba(22, 32, 43, .8); color: #fff; font-size: 10px; font-weight: 700; }
+.chat-ref-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 13px; }
+.chat-ref-link { align-self: flex-start; padding: 0; border: none; background: none; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+.chat-message.sent .chat-ref { background: rgba(255, 255, 255, .18); }
+.reference-thumbnail[hidden] { display: none; }
+.pair-chat-actions { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+.pair-chat-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; color: var(--skr-ink-2); }
+.pair-chat-group span { min-width: 56px; font-weight: 700; }
+#route-members-dialog[hidden] { display: none; }

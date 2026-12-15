@@ -440,12 +440,12 @@ class WebSocketMessage(BaseModel):
 # ── Route Chat ───────────────────────────────────────────────────────────
 
 class TaggedReference(BaseModel):
-    """Reference to a specific visit photo for tagged messages."""
+    """Reference attached to a chat message: a visit, or a specific photo of it."""
     visit_id: int
     store_id: int
     store_name: str
-    photo_id: int
-    photo_type: str  # BEFORE | AFTER
+    photo_id: Optional[int] = None  # None = the whole visit
+    photo_type: Optional[str] = None  # BEFORE | AFTER
     gondola_group_id: Optional[str] = None
     photo_url: Optional[str] = None
     captured_at: Optional[datetime] = None

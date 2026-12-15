@@ -6,7 +6,9 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 
 from ..database import get_db
-from ..models import Route, RouteStop, Store, StoreVisit, User, VisitSKUAction
+from pydantic import BaseModel
+
+from ..models import Route, RouteMember, RouteStop, Store, StoreVisit, User, VisitSKUAction
 from ..auth import get_current_user
 
 router = APIRouter(prefix="/api/routes", tags=["routes"])
@@ -126,6 +128,10 @@ def list_routes(
                 "full_name": r.merchandiser.full_name,
                 "username": r.merchandiser.username,
             } if r.merchandiser else None,
+            "chat_members": [
+                {"id": m.user.id, "full_name": m.user.full_name, "role": m.user.role}
+                for m in db.query(RouteMember).filter(RouteMember.route_id == r.id).all() if m.user
+            ],
             "store_count": len(r.stops),
             "stores": [
                 {
@@ -139,6 +145,34 @@ def list_routes(
         }
         for r in routes
     ]
+
+
+class RouteMembersIn(BaseModel):
+    user_ids: list[int]
+
+
+@router.put("/{route_id}/members")
+def set_route_members(
+    route_id: int,
+    req: RouteMembersIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Set who is in the route's chat (besides its assigned merchandiser, who always is)."""
+    if current_user.role not in ("admin", "supervisor"):
+        raise HTTPException(status_code=403, detail="Admin/supervisor access required")
+    route = db.query(Route).filter(Route.id == route_id).first()
+    if not route:
+        raise HTTPException(status_code=404, detail="Route not found")
+    ids = set(req.user_ids)
+    found = {u.id for u in db.query(User).filter(User.id.in_(ids), User.is_active == True)} if ids else set()
+    if ids - found:
+        raise HTTPException(status_code=400, detail=f"Usuarios no encontrados: {sorted(ids - found)}")
+    db.query(RouteMember).filter(RouteMember.route_id == route_id).delete(synchronize_session=False)
+    for uid in sorted(ids):
+        db.add(RouteMember(route_id=route_id, user_id=uid))
+    db.commit()
+    return {"route_id": route_id, "user_ids": sorted(ids)}
 
 
 @router.put("/{route_id}/assign")

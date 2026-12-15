@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import desc, and_, or_
 
 from ..database import get_db
-from ..models import ChatMessage, Route, User
+from ..models import ChatMessage, ChatReadMarker, Route, RouteMember, RouteStop, StoreVisit, User
 from ..auth import get_current_user, decode_token
 from ..schemas import (
     ChatMessageCreate,
@@ -18,6 +18,100 @@ from ..schemas import (
 from ..websocket_manager import manager
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
+
+
+def can_access_route(db: Session, user_id: int, role: str, route: Route) -> bool:
+    """Admins and supervisors see every route chat; others only routes they're assigned
+    to (as the route's merchandiser or as a member)."""
+    if role in ("admin", "supervisor"):
+        return True
+    if route.merchandiser_id == user_id:
+        return True
+    return db.query(RouteMember).filter(RouteMember.route_id == route.id, RouteMember.user_id == user_id).first() is not None
+
+
+def _route_or_404(db: Session, route_id: int) -> Route:
+    route = db.query(Route).filter(Route.id == route_id).first()
+    if not route:
+        raise HTTPException(status_code=404, detail="Route not found")
+    return route
+
+
+def _check_access(db: Session, user: User, route: Route):
+    if not can_access_route(db, user.id, user.role, route):
+        raise HTTPException(status_code=403, detail="Access denied to this route chat")
+
+
+def route_member_users(db: Session, route: Route) -> list[User]:
+    users = [m.user for m in db.query(RouteMember).filter(RouteMember.route_id == route.id).all() if m.user]
+    if route.merchandiser and route.merchandiser not in users:
+        users.insert(0, route.merchandiser)
+    return users
+
+
+def _unread(db: Session, user_id: int, route_id: int) -> int:
+    marker = db.query(ChatReadMarker).filter_by(route_id=route_id, user_id=user_id).first()
+    return db.query(ChatMessage).filter(
+        ChatMessage.route_id == route_id,
+        ChatMessage.sender_user_id != user_id,
+        ChatMessage.id > (marker.last_read_message_id if marker else 0),
+    ).count()
+
+
+@router.get("/routes")
+def list_my_route_chats(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """The route chats this user can use, with members, last message and unread count."""
+    out = []
+    for route in db.query(Route).filter(Route.is_active == True).order_by(Route.name).all():
+        if not can_access_route(db, current_user.id, current_user.role, route):
+            continue
+        last = db.query(ChatMessage).filter(ChatMessage.route_id == route.id).order_by(desc(ChatMessage.id)).first()
+        last_sender = db.query(User).get(last.sender_user_id) if last else None
+        out.append({
+            "id": route.id,
+            "name": route.name,
+            "members": [{"id": u.id, "name": u.full_name, "role": u.role} for u in route_member_users(db, route)],
+            "last_message": {
+                "text": last.text, "sender_name": last_sender.full_name if last_sender else None,
+                "created_at": last.created_at.isoformat() + "Z",
+            } if last else None,
+            "unread": _unread(db, current_user.id, route.id),
+        })
+    return out
+
+
+@router.get("/visit-route/{visit_id}")
+def route_for_visit(visit_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Which route chat a visit belongs to: the route that has the visit's store as a stop,
+    else the route of the visit's merchandiser."""
+    visit = db.query(StoreVisit).filter(StoreVisit.id == visit_id).first()
+    if not visit:
+        raise HTTPException(status_code=404, detail="Visit not found")
+    route = db.query(Route).join(RouteStop).filter(RouteStop.store_id == visit.store_id, Route.is_active == True).first()
+    if route is None:
+        route = db.query(Route).filter(Route.merchandiser_id == visit.user_id, Route.is_active == True).first()
+    if route is None:
+        member = db.query(RouteMember).join(Route).filter(RouteMember.user_id == visit.user_id, Route.is_active == True).first()
+        route = member and db.query(Route).get(member.route_id)
+    if route is None:
+        raise HTTPException(status_code=404, detail="Esta tienda no pertenece a ninguna ruta. Asígnela en Admin → Rutas.")
+    _check_access(db, current_user, route)
+    return {"route_id": route.id, "route_name": route.name}
+
+
+@router.post("/routes/{route_id}/read")
+def mark_route_read(route_id: int, last_message_id: int, db: Session = Depends(get_db),
+                    current_user: User = Depends(get_current_user)):
+    """Moves this user's read position forward (never back)."""
+    route = _route_or_404(db, route_id)
+    _check_access(db, current_user, route)
+    marker = db.query(ChatReadMarker).filter_by(route_id=route_id, user_id=current_user.id).first()
+    if marker is None:
+        marker = ChatReadMarker(route_id=route_id, user_id=current_user.id, last_read_message_id=0)
+        db.add(marker)
+    marker.last_read_message_id = max(marker.last_read_message_id, last_message_id)
+    db.commit()
+    return {"unread": _unread(db, current_user.id, route_id)}
 
 
 def _chat_message_to_dict(msg: ChatMessage, sender: User = None) -> dict:
@@ -66,10 +160,7 @@ def list_chat_messages(
     if not route:
         raise HTTPException(status_code=404, detail="Route not found")
 
-    # Authorization: admin can see all, merchandiser only their route
-    if current_user.role != "admin":
-        if route.merchandiser_id != current_user.id:
-            raise HTTPException(status_code=403, detail="Access denied to this route chat")
+    _check_access(db, current_user, route)
 
     query = db.query(ChatMessage).filter(ChatMessage.route_id == route_id)
 
@@ -106,10 +197,7 @@ async def send_chat_message(
     if not route:
         raise HTTPException(status_code=404, detail="Route not found")
 
-    # Authorization: admin can message any route, merchandiser only their route
-    if current_user.role != "admin":
-        if route.merchandiser_id != current_user.id:
-            raise HTTPException(status_code=403, detail="Access denied to this route chat")
+    _check_access(db, current_user, route)
 
     # Create message
     msg = ChatMessage(
@@ -253,7 +341,7 @@ async def websocket_chat(
             return
 
         # Authorization
-        if role != "admin" and route.merchandiser_id != user_id:
+        if not can_access_route(db, user_id, role, route):
             await websocket.close(code=4003, reason="Access denied")
             return
 

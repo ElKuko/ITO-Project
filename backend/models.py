@@ -3,7 +3,7 @@
 import datetime
 
 from sqlalchemy import (
-    Column, Integer, String, Float, Text, DateTime, Boolean, ForeignKey
+    Column, Integer, String, Float, Text, DateTime, Boolean, ForeignKey, UniqueConstraint
 )
 from sqlalchemy.orm import relationship
 
@@ -468,3 +468,27 @@ class SellerMessage(Base):
 
     evidence_photo = relationship("VisitPhoto", foreign_keys=[evidence_photo_id])
     response_photo = relationship("VisitPhoto", foreign_keys=[response_photo_id])
+
+
+class RouteMember(Base):
+    """Users in a route's chat besides its assigned merchandiser (other merchandisers,
+    supervisors). Admins and supervisors can see every route's chat anyway."""
+    __tablename__ = "route_members"
+    __table_args__ = (UniqueConstraint("route_id", "user_id", name="uq_route_member"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    route_id = Column(Integer, ForeignKey("routes.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+
+    user = relationship("User")
+
+
+class ChatReadMarker(Base):
+    """Per-user read position in a route chat (for unread counts)."""
+    __tablename__ = "chat_read_markers"
+    __table_args__ = (UniqueConstraint("route_id", "user_id", name="uq_chat_read_marker"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    route_id = Column(Integer, ForeignKey("routes.id"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    last_read_message_id = Column(Integer, nullable=False, default=0)
