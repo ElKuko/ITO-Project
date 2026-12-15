@@ -240,7 +240,7 @@ def _communication_by_visit(db, visit_ids) -> dict:
         c["total"] += 1
         if m.evidence_photo_id is None:
             c["pending_send"] += 1
-        elif m.response_photo_id is None:
+        if m.response_photo_id is None:  # no reply screenshot yet (sent or not)
             c["pending_reply"] += 1
     return out
 
@@ -308,7 +308,7 @@ def get_cajas_report(
         return {
             # visits whose distributor messages still lack the "sent" screenshot
             "visits_pending_send": sum(1 for c in stats if c["pending_send"]),
-            # visits with a sent message still waiting for the distributor's reply screenshot
+            # visits with a message still waiting for the distributor's reply screenshot
             "visits_pending_reply": sum(1 for c in stats if c["pending_reply"]),
             "messages_pending_send": sum(c["pending_send"] for c in stats),
             "messages_pending_reply": sum(c["pending_reply"] for c in stats),

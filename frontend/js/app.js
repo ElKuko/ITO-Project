@@ -1887,7 +1887,6 @@ async function refreshDashboard() {
     document.getElementById('stat-puestas').textContent = t.cajas_puestas.toLocaleString('es-PR');
     document.getElementById('stat-faltaron').textContent = t.cajas_faltaron.toLocaleString('es-PR');
     document.getElementById('stat-rate').textContent = formatRate(t.placement_completion_rate);
-    document.getElementById('stat-pending-send').textContent = t.visits_pending_send;
     document.getElementById('stat-pending-reply').textContent = t.visits_pending_reply;
     cajasDashboard = { rows: report.rows, qs, expanded: null };
     renderCajasStores();
@@ -1916,8 +1915,7 @@ function sortCajasRows(rows, by) {
   if (by === 'puestas') sorted.sort((a, b) => b.cajas_puestas - a.cajas_puestas);
   else if (by === 'rate') sorted.sort((a, b) => rate(a) - rate(b));
   else if (by === 'name') sorted.sort((a, b) => (a.label || '').localeCompare(b.label || '', 'es'));
-  else if (by === 'pending_send') sorted.sort((a, b) => b.visits_pending_send - a.visits_pending_send || b.visits_pending_reply - a.visits_pending_reply);
-  else if (by === 'pending_reply') sorted.sort((a, b) => b.visits_pending_reply - a.visits_pending_reply || b.visits_pending_send - a.visits_pending_send);
+  else if (by === 'pending_reply') sorted.sort((a, b) => b.visits_pending_reply - a.visits_pending_reply);
   else sorted.sort((a, b) => b.cajas_faltaron - a.cajas_faltaron || b.cajas_puestas - a.cajas_puestas);
   return sorted;
 }
@@ -1928,17 +1926,16 @@ function sortDashboardBy(value) {
   document.getElementById('cajas-store-list').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-// Distributor messages of a store or visit: still to send (no "sent" screenshot) / waiting for the reply.
+// Distributor messages of a store or visit still waiting for the reply screenshot.
+// (Sending is required to close a visit, so "not sent" isn't tracked here.)
 function commBadges(r, perVisit = false) {
   if (!r.messages_total) return '';
-  const send = perVisit ? r.messages_pending_send : r.visits_pending_send;
   const reply = perVisit ? r.messages_pending_reply : r.visits_pending_reply;
-  const unit = n => perVisit ? `mensaje${n === 1 ? '' : 's'}` : `visita${n === 1 ? '' : 's'}`;
-  const parts = [];
-  if (send) parts.push(`<span class="comm-chip is-send">📤 ${send} ${unit(send)} sin enviar</span>`);
-  if (reply) parts.push(`<span class="comm-chip is-reply">📥 ${reply} ${unit(reply)} sin respuesta</span>`);
-  if (!parts.length) parts.push('<span class="comm-chip is-ok">✓ Comunicación al día</span>');
-  return `<span class="comm-chips">${parts.join('')}</span>`;
+  const unit = perVisit ? `mensaje${reply === 1 ? '' : 's'}` : `visita${reply === 1 ? '' : 's'}`;
+  const chip = reply
+    ? `<span class="comm-chip is-reply">📥 ${reply} ${unit} sin respuesta</span>`
+    : '<span class="comm-chip is-ok">✓ Respuestas recibidas</span>';
+  return `<span class="comm-chips">${chip}</span>`;
 }
 
 function renderCajasStores() {

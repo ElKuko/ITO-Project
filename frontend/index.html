@@ -10,7 +10,7 @@
   <title>Ito Merchandising</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="/css/style.css?v=20261215j">
+  <link rel="stylesheet" href="/css/style.css?v=20261215k">
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
 </head>
@@ -360,10 +360,6 @@
             <div class="stat-value" id="stat-rate">-</div>
             <div class="stat-label">% colocación</div>
           </div>
-          <button type="button" class="stat-card stat-card-btn" onclick="sortDashboardBy('pending_send')" title="Ordenar tiendas por envíos pendientes">
-            <div class="stat-value" id="stat-pending-send">-</div>
-            <div class="stat-label">📤 Visitas con mensaje sin enviar</div>
-          </button>
           <button type="button" class="stat-card stat-card-btn" onclick="sortDashboardBy('pending_reply')" title="Ordenar tiendas por respuestas pendientes">
             <div class="stat-value" id="stat-pending-reply">-</div>
             <div class="stat-label">📥 Visitas sin respuesta del distribuidor</div>
@@ -382,7 +378,6 @@
                 <option value="faltaron">Más cajas para ordenar</option>
                 <option value="puestas">Más cajas puestas</option>
                 <option value="rate">Menor % colocación</option>
-                <option value="pending_send">Más mensajes sin enviar</option>
                 <option value="pending_reply">Más respuestas pendientes</option>
                 <option value="name">Nombre</option>
               </select>
@@ -940,8 +935,8 @@
     </div>
   </div>
 
-  <script src="/js/api.js?v=20261215j"></script>
-  <script src="/js/app.js?v=20261215j"></script>
+  <script src="/js/api.js?v=20261215k"></script>
+  <script src="/js/app.js?v=20261215k"></script>
   <script>
     // Register service worker for PWA
     if ('serviceWorker' in navigator) {
