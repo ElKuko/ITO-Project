@@ -43,7 +43,14 @@ async function api(path, options = {}) {
   if (!(options.body instanceof FormData)) {
     headers['Content-Type'] = 'application/json';
   }
-  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  let res;
+  try {
+    res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  } catch (err) {
+    // The request never reached the server (stopped, restarting, laptop asleep, no Wi-Fi…).
+    // Browsers only say "Load failed" / "Failed to fetch", so explain it.
+    throw new Error('No hay conexión con el servidor. Verifique que el servidor esté encendido y que el teléfono esté en la misma red Wi-Fi.');
+  }
   if (res.status === 401) {
     clearAuth();
     window.location.reload();
