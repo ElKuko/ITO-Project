@@ -76,8 +76,7 @@ def get_visit(visit_id: int, db: Session = Depends(get_db), current_user: User =
     visit = _visit_query(db).filter(StoreVisit.id == visit_id).first()
     if not visit:
         raise HTTPException(status_code=404, detail="Visit not found")
-    if current_user.role == "merchandiser" and visit.user_id != current_user.id:
-        raise HTTPException(status_code=403, detail="Access denied")
+    _check_read(db, visit, current_user)
     return visit
 
 
@@ -308,6 +307,21 @@ COUNT_FIELDS = ("cajas_puestas", "cajas_faltaron")
 SKU_PHOTO_TYPES = {"sku_photo": "antes", "sku_photo_after": "despues"}
 
 
+def _check_read(db: Session, visit: StoreVisit, current_user: User):
+    """Viewing a visit: its merchandiser, admins/supervisors, and members of its route chat."""
+    from .chat import can_read_visit
+    if not can_read_visit(db, current_user, visit):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+
+def _get_readable_visit(db: Session, visit_id: int, current_user: User) -> StoreVisit:
+    visit = db.query(StoreVisit).filter(StoreVisit.id == visit_id).first()
+    if not visit:
+        raise HTTPException(status_code=404, detail="Visit not found")
+    _check_read(db, visit, current_user)
+    return visit
+
+
 def _get_own_visit(db: Session, visit_id: int, current_user: User) -> StoreVisit:
     visit = db.query(StoreVisit).filter(StoreVisit.id == visit_id).first()
     if not visit:
@@ -495,7 +509,7 @@ def get_sku_report(
 ):
     """The SKUs of a segment with the box counts entered so far (null = not entered)."""
     _check_segment(segment)
-    visit = _get_own_visit(db, visit_id, current_user)
+    visit = _get_readable_visit(db, visit_id, current_user)
 
     actions = {a.sku_id: a for a in _report_actions(db, visit_id, segment).options(joinedload(VisitSKUAction.sku)).all()}
     skus = _segment_skus(db, visit, segment, actions)
@@ -622,7 +636,7 @@ def get_sku_report_summary(
     current_user: User = Depends(get_current_user),
 ):
     """Per-segment completion status and totals of the box report."""
-    visit = _get_own_visit(db, visit_id, current_user)
+    visit = _get_readable_visit(db, visit_id, current_user)
     return [_segment_summary(db, visit, segment) for segment in SEGMENTS]
 
 
@@ -633,7 +647,7 @@ def get_sku_report_history(
     current_user: User = Depends(get_current_user),
 ):
     """Every change made to the visit's box counts, oldest first."""
-    _get_own_visit(db, visit_id, current_user)
+    _get_readable_visit(db, visit_id, current_user)
     events = db.query(VisitSKUCountEvent).options(joinedload(VisitSKUCountEvent.user)).filter(
         VisitSKUCountEvent.visit_id == visit_id
     ).order_by(VisitSKUCountEvent.changed_at, VisitSKUCountEvent.id).all()

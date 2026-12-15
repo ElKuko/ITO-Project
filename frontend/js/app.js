@@ -3283,37 +3283,44 @@ function renderMerchChatMessages() {
   container.scrollTop = container.scrollHeight;
 }
 
+// The visit a message talks about: store, date, times, merchandiser, totals, and a button to open it.
+function chatVisitBlock(msg) {
+  if (!msg.ref_visit_id) return '';
+  const start = msg.ref_visit_started_at ? formatPrDate(msg.ref_visit_started_at, { weekday: 'short', day: 'numeric', month: 'short' }) : '';
+  const from = msg.ref_visit_started_at ? formatPrDate(msg.ref_visit_started_at, { timeStyle: 'short' }) : '';
+  const to = msg.ref_visit_submitted_at ? formatPrDate(msg.ref_visit_submitted_at, { timeStyle: 'short' }) : '';
+  return `
+    <div class="chat-ref-visit-info">
+      <div class="chat-ref-visit-store">📋 ${escapeHtml(msg.ref_store_name || 'Tienda')}</div>
+      <div class="chat-ref-visit-meta">Visita del ${escapeHtml(start)}${from ? ` · ${from}${to ? '–' + to : ''}` : ''}</div>
+      ${msg.ref_visit_merchandiser ? `<div class="chat-ref-visit-meta">${escapeHtml(msg.ref_visit_merchandiser)}</div>` : ''}
+      ${msg.ref_visit_started_at ? `<div class="chat-ref-visit-meta">${msg.ref_visit_cajas_puestas} puestas · ${msg.ref_visit_cajas_faltaron} para ordenar</div>` : ''}
+      <button type="button" class="chat-ref-open" onclick="showVisitDetail(${msg.ref_visit_id})">Abrir visita →</button>
+    </div>`;
+}
+
 function renderMerchChatMessage(msg, currentUserId) {
   const isSent = msg.sender_user_id === currentUserId;
   const time = formatPrDate(msg.created_at.endsWith('Z') ? msg.created_at : msg.created_at + 'Z',
     { dateStyle: 'short', timeStyle: 'short' });
   const kind = msg.ref_photo_type === 'BEFORE' ? 'Foto antes' : msg.ref_photo_type === 'AFTER' ? 'Foto después' : 'Foto';
-  const visitLink = msg.ref_visit_id
-    ? `<button type="button" class="chat-ref-link" onclick="showVisitDetail(${msg.ref_visit_id})">Ver visita →</button>` : '';
+  const photo = (url, label) => `
+    <button type="button" class="chat-ref-photo" onclick="openPhotoViewer('${escapeHtml(url)}', '${escapeHtml(label)} · ${escapeHtml((msg.ref_store_name || '').replace(/'/g, ''))}')"
+      aria-label="${escapeHtml(label)}: toque para ampliar">
+      <img src="${escapeHtml(url)}" alt="${escapeHtml(label)}">
+      <span class="chat-ref-photo-tag">${escapeHtml(label)}</span>
+      <span class="chat-ref-photo-zoom">🔍 Toque para ampliar</span>
+    </button>`;
   let referenceHtml = '';
   if (msg.message_type === 'ANNOTATED_REFERENCE') {
-    const previewUrl = msg.ref_annotation_preview_url || msg.ref_photo_url;
-    referenceHtml = `
-      <div class="chat-ref">
-        <button type="button" class="chat-ref-photo" onclick="openPhotoViewer('${escapeHtml(previewUrl)}', '${escapeHtml(msg.ref_store_name || '')}')">
-          <img src="${escapeHtml(previewUrl)}" alt="Foto marcada"><span>✏️ ${kind} marcada</span></button>
-        <div class="chat-ref-info"><strong>${escapeHtml(msg.ref_store_name || 'Tienda')}</strong>${visitLink}</div>
-      </div>`;
+    referenceHtml = `<div class="chat-ref">${photo(msg.ref_annotation_preview_url || msg.ref_photo_url, `✏️ ${kind} marcada`)}${chatVisitBlock(msg)}</div>`;
   } else if (msg.message_type === 'TAGGED_REFERENCE' && msg.ref_photo_url) {
-    referenceHtml = `
-      <div class="chat-ref">
-        <button type="button" class="chat-ref-photo" onclick="openPhotoViewer('${escapeHtml(msg.ref_photo_url)}', '${escapeHtml(msg.ref_store_name || '')}')">
-          <img src="${escapeHtml(msg.ref_photo_url)}" alt="${kind}"><span>${kind}</span></button>
-        <div class="chat-ref-info"><strong>${escapeHtml(msg.ref_store_name || 'Tienda')}</strong>${visitLink}</div>
-      </div>`;
+    referenceHtml = `<div class="chat-ref">${photo(msg.ref_photo_url, kind)}${chatVisitBlock(msg)}</div>`;
   } else if (msg.message_type === 'TAGGED_REFERENCE' && msg.ref_visit_id) {
-    referenceHtml = `
-      <div class="chat-ref chat-ref-visit">
-        <div class="chat-ref-info"><span>📋 Visita</span><strong>${escapeHtml(msg.ref_store_name || 'Tienda')}</strong>${visitLink}</div>
-      </div>`;
+    referenceHtml = `<div class="chat-ref">${chatVisitBlock(msg)}</div>`;
   }
   return `
-    <div class="chat-message ${isSent ? 'sent' : 'received'}" data-message-id="${msg.id}">
+    <div class="chat-message ${isSent ? 'sent' : 'received'} ${referenceHtml ? 'has-ref' : ''}" data-message-id="${msg.id}">
       ${!isSent ? `<div class="chat-message-sender">${escapeHtml(msg.sender_name || '')}</div>` : ''}
       <div class="chat-message-bubble">
         ${referenceHtml}

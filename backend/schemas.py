@@ -483,6 +483,11 @@ class ChatMessageOut(BaseModel):
     # Annotation reference fields (for ANNOTATED_REFERENCE)
     ref_annotation_id: Optional[int] = None
     ref_annotation_preview_url: Optional[str] = None
+    ref_visit_started_at: Optional[str] = None
+    ref_visit_submitted_at: Optional[str] = None
+    ref_visit_merchandiser: Optional[str] = None
+    ref_visit_cajas_puestas: Optional[int] = None
+    ref_visit_cajas_faltaron: Optional[int] = None
 
     created_at: datetime
     is_read: bool

@@ -4683,13 +4683,27 @@ button.skr-pair-photo { width: 100%; padding: 0; border: none; cursor: pointer; 
 .chat-route-chip.is-active { background: var(--primary); border-color: var(--primary); color: #fff; }
 .chat-members { margin: 0 0 8px; font-size: 13px; }
 .chat-members:empty { display: none; }
-.chat-ref { display: flex; gap: 10px; align-items: center; margin-bottom: 6px; padding: 6px; border-radius: 10px; background: rgba(0, 0, 0, .05); }
-.chat-ref-photo { position: relative; width: 96px; height: 72px; flex-shrink: 0; padding: 0; border: none; border-radius: 8px; overflow: hidden; cursor: pointer; background: #ddd; }
-.chat-ref-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.chat-ref-photo span { position: absolute; left: 3px; bottom: 3px; padding: 1px 5px; border-radius: 4px; background: rgba(22, 32, 43, .8); color: #fff; font-size: 10px; font-weight: 700; }
-.chat-ref-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 13px; }
-.chat-ref-link { align-self: flex-start; padding: 0; border: none; background: none; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
-.chat-message.sent .chat-ref { background: rgba(255, 255, 255, .18); }
+.chat-ref { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; padding: 8px; border-radius: 12px; background: rgba(0, 0, 0, .05); }
+.chat-message.sent .chat-ref { background: rgba(255, 255, 255, .16); }
+.chat-message.has-ref .chat-message-bubble { min-width: min(260px, 75vw); }
+.chat-ref-photo {
+  position: relative; display: block; width: 100%; padding: 0; border: none; border-radius: 10px; overflow: hidden;
+  background: #ddd; cursor: zoom-in; font: inherit;
+}
+.chat-ref-photo img { display: block; width: 100%; max-height: 240px; object-fit: cover; }
+.chat-ref-photo-tag, .chat-ref-photo-zoom {
+  position: absolute; padding: 3px 7px; border-radius: 6px; background: rgba(22, 32, 43, .82); color: #fff; font-size: 11px; font-weight: 700;
+}
+.chat-ref-photo-tag { left: 6px; top: 6px; }
+.chat-ref-photo-zoom { right: 6px; bottom: 6px; }
+.chat-ref-visit-info { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.chat-ref-visit-store { font-size: 14px; font-weight: 800; }
+.chat-ref-visit-meta { opacity: .85; }
+.chat-ref-open {
+  align-self: stretch; margin-top: 6px; min-height: 40px; border: none; border-radius: 8px; cursor: pointer;
+  background: var(--primary); color: #fff; font: inherit; font-size: 14px; font-weight: 700;
+}
+.chat-message.sent .chat-ref-open { background: #fff; color: var(--primary); }
 .reference-thumbnail[hidden] { display: none; }
 .pair-chat-actions { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
 .pair-chat-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; color: var(--skr-ink-2); }

@@ -80,6 +80,26 @@ def list_my_route_chats(db: Session = Depends(get_db), current_user: User = Depe
     return out
 
 
+def route_of_visit(db: Session, visit: StoreVisit):
+    """The route a visit belongs to: the route with the visit's store as a stop, else the
+    route of the visit's merchandiser (assigned or as a member). None if neither."""
+    route = db.query(Route).join(RouteStop).filter(RouteStop.store_id == visit.store_id, Route.is_active == True).first()
+    if route is None:
+        route = db.query(Route).filter(Route.merchandiser_id == visit.user_id, Route.is_active == True).first()
+    if route is None:
+        member = db.query(RouteMember).join(Route).filter(RouteMember.user_id == visit.user_id, Route.is_active == True).first()
+        route = member and db.query(Route).get(member.route_id)
+    return route
+
+
+def can_read_visit(db: Session, user: User, visit: StoreVisit) -> bool:
+    """Admins/supervisors, the visit's merchandiser, and members of the visit's route chat."""
+    if user.role in ("admin", "supervisor") or visit.user_id == user.id:
+        return True
+    route = route_of_visit(db, visit)
+    return route is not None and can_access_route(db, user.id, user.role, route)
+
+
 @router.get("/visit-route/{visit_id}")
 def route_for_visit(visit_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Which route chat a visit belongs to: the route that has the visit's store as a stop,
@@ -87,12 +107,7 @@ def route_for_visit(visit_id: int, db: Session = Depends(get_db), current_user: 
     visit = db.query(StoreVisit).filter(StoreVisit.id == visit_id).first()
     if not visit:
         raise HTTPException(status_code=404, detail="Visit not found")
-    route = db.query(Route).join(RouteStop).filter(RouteStop.store_id == visit.store_id, Route.is_active == True).first()
-    if route is None:
-        route = db.query(Route).filter(Route.merchandiser_id == visit.user_id, Route.is_active == True).first()
-    if route is None:
-        member = db.query(RouteMember).join(Route).filter(RouteMember.user_id == visit.user_id, Route.is_active == True).first()
-        route = member and db.query(Route).get(member.route_id)
+    route = route_of_visit(db, visit)
     if route is None:
         raise HTTPException(status_code=404, detail="Esta tienda no pertenece a ninguna ruta. Asígnela en Admin → Rutas.")
     _check_access(db, current_user, route)
@@ -114,9 +129,32 @@ def mark_route_read(route_id: int, last_message_id: int, db: Session = Depends(g
     return {"unread": _unread(db, current_user.id, route_id)}
 
 
+def _visit_ref(msg: ChatMessage) -> dict:
+    """Who/when/what of the visit a message refers to, so readers know which visit it is."""
+    if not msg.ref_visit_id:
+        return {}
+    from sqlalchemy import func as sa_func
+    from sqlalchemy.orm import object_session
+    from ..models import VisitSKUAction
+    db = object_session(msg)
+    visit = db.query(StoreVisit).get(msg.ref_visit_id) if db else None
+    if not visit:
+        return {}
+    p, f = db.query(sa_func.sum(VisitSKUAction.cajas_puestas), sa_func.sum(VisitSKUAction.cajas_faltaron)).filter(
+        VisitSKUAction.visit_id == visit.id, VisitSKUAction.segment != None).one()
+    return {
+        "ref_visit_started_at": visit.start_time.isoformat() + "Z" if visit.start_time else None,
+        "ref_visit_submitted_at": visit.end_time.isoformat() + "Z" if visit.end_time else None,
+        "ref_visit_merchandiser": visit.user.full_name if visit.user else None,
+        "ref_visit_cajas_puestas": p or 0,
+        "ref_visit_cajas_faltaron": f or 0,
+    }
+
+
 def _chat_message_to_dict(msg: ChatMessage, sender: User = None) -> dict:
     """Convert ChatMessage model to dict for JSON serialization."""
     return {
+        **_visit_ref(msg),
         "id": msg.id,
         "route_id": msg.route_id,
         "sender_user_id": msg.sender_user_id,

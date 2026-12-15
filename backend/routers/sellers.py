@@ -175,7 +175,13 @@ def _communication_out(db: Session, visit: StoreVisit) -> dict:
 
 @visit_router.get("/{visit_id}/communication")
 def get_communication(visit_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    return _communication_out(db, _own_visit(db, visit_id, user))
+    from .chat import can_read_visit
+    visit = db.query(StoreVisit).filter(StoreVisit.id == visit_id).first()
+    if not visit:
+        raise HTTPException(status_code=404, detail="Visit not found")
+    if not can_read_visit(db, user, visit):
+        raise HTTPException(status_code=403, detail="Access denied")
+    return _communication_out(db, visit)
 
 
 def _message(db: Session, visit: StoreVisit, message_id: int) -> SellerMessage:

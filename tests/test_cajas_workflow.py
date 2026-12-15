@@ -420,6 +420,16 @@ def test_route_chat_members_and_visit_route():
         "reference": {"visit_id": visit, "store_id": stop_store, "store_name": "Tienda"}})
     assert r.status_code == 200, r.text
     msg_id = r.json()["id"]
+    assert r.json()["ref_visit_merchandiser"] and r.json()["ref_visit_started_at"]
+    # A route member can open the visit being talked about (read-only), even if it isn't theirs
+    assert client.get(f"/api/visits/{visit}", headers=merch2).status_code == 200
+    assert client.get(f"/api/visits/{visit}/sku-report/summary", headers=merch2).status_code == 200
+    assert client.get(f"/api/visits/{visit}/communication", headers=merch2).status_code == 200
+    assert client.put(f"/api/visits/{visit}/notes", json={"notes": "x"}, headers=merch2).status_code == 403
+    # Someone outside the route can't
+    client.put(f"/api/routes/{route_id}/members", json={"user_ids": []}, headers=admin)
+    assert client.get(f"/api/visits/{visit}", headers=merch2).status_code == 403
+    client.put(f"/api/routes/{route_id}/members", json={"user_ids": [m2]}, headers=admin)
     assert chats[route_id]["unread"] + 1 == next(x for x in client.get("/api/chat/routes", headers=merch2).json() if x["id"] == route_id)["unread"]
     client.post(f"/api/chat/routes/{route_id}/read?last_message_id={msg_id}", headers=merch2)
     assert next(x for x in client.get("/api/chat/routes", headers=merch2).json() if x["id"] == route_id)["unread"] == 0
