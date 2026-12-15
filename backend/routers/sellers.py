@@ -1,8 +1,8 @@
 """Sellers and seller communication.
 
 After a visit is submitted, the SKUs with "cajas para ordenar" > 0 are grouped by the
-distributor that handles them (by product type: congelados/refrigerados → Ballester,
-secos → Méndez y Compañía), and one Spanish message is generated per distributor. The merchandiser sends each message (WhatsApp, SMS or copy) and uploads a
+distributor that handles them (by product type: congelados/refrigerados → Ballester Hermanos, Inc,
+secos → Mendez & Co), and one Spanish message is generated per distributor. The merchandiser sends each message (WhatsApp, SMS or copy) and uploads a
 screenshot as evidence; the visit is finalized once every seller has evidence.
 """
 
@@ -31,16 +31,16 @@ MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agost
 # ── Message generation ───────────────────────────────────────────────────
 
 # Which distributor receives the replenishment request for a SKU, by product type.
-# Congelados and refrigerados → Ballester; secos → Méndez y Compañía.
+# Congelados and refrigerados → Ballester Hermanos, Inc; secos → Mendez & Co.
 DISTRIBUTOR_BY_CATEGORY = {
-    "productos congelados": "Ballester",
-    "productos refrigerados": "Ballester",
-    "productos secos": "Méndez y Compañía",
+    "productos congelados": "Ballester Hermanos, Inc",
+    "productos refrigerados": "Ballester Hermanos, Inc",
+    "productos secos": "Mendez & Co",
 }
 DISTRIBUTOR_BY_SECTION = {  # fallback for SKUs without a category
-    "congelados": "Ballester",
-    "produce": "Ballester",
-    "provisiones": "Méndez y Compañía",
+    "congelados": "Ballester Hermanos, Inc",
+    "produce": "Ballester Hermanos, Inc",
+    "provisiones": "Mendez & Co",
 }
 
 

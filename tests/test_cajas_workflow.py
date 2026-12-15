@@ -304,7 +304,7 @@ def _complete_visit(merch, store_id, counts_by_segment):
 
 
 def test_seller_communication():
-    """Congelados and refrigerados go to Ballester, secos to Méndez y Compañía:
+    """Congelados and refrigerados go to Ballester Hermanos, Inc, secos to Mendez & Co:
     one message per distributor, only cajas para ordenar, evidence per distributor."""
     merch, admin = login("merch1", "merch123"), login("admin", "admin123")
     db = SessionLocal()
@@ -329,8 +329,8 @@ def test_seller_communication():
     comm = client.get(f"/api/visits/{visit}/communication", headers=merch).json()
     assert comm["required"] == 2 and comm["with_evidence"] == 0
     by_name = {m["seller_name"]: m for m in comm["messages"]}
-    assert set(by_name) == {"Ballester", "Méndez y Compañía"}
-    ballester, mendez = by_name["Ballester"], by_name["Méndez y Compañía"]
+    assert set(by_name) == {"Ballester Hermanos, Inc", "Mendez & Co"}
+    ballester, mendez = by_name["Ballester Hermanos, Inc"], by_name["Mendez & Co"]
     assert sorted(i["sku_id"] for i in ballester["items"]) == sorted([refrig[0], congel])  # refrigerados + congelados
     assert [i["sku_id"] for i in mendez["items"]] == [secos[0]]
     assert ballester["total_cajas"] == 8 and mendez["total_cajas"] == 7
@@ -357,17 +357,17 @@ def test_seller_communication():
     # Follow-up ("Pendiente"): each sent message waits for evidence of the distributor's reply
     fu = client.get("/api/follow-ups/", headers=merch).json()
     mine = [f for f in fu["pending"] if f["visit_id"] == visit]
-    assert sorted(f["distributor"] for f in mine) == ["Ballester", "Méndez y Compañía"]
+    assert sorted(f["distributor"] for f in mine) == ["Ballester Hermanos, Inc", "Mendez & Co"]
     assert all(f["sent_at"] and f["evidence_url"] for f in mine)
     r = client.post(f"/api/visits/{visit}/communication/{ballester['id']}/response", headers=merch,
                     files={"file": ("respuesta.png", PNG, "image/png")})
     assert r.status_code == 200
     fu = client.get("/api/follow-ups/", headers=merch).json()
-    assert [f["distributor"] for f in fu["pending"] if f["visit_id"] == visit] == ["Méndez y Compañía"]
+    assert [f["distributor"] for f in fu["pending"] if f["visit_id"] == visit] == ["Mendez & Co"]
     assert any(f["message_id"] == ballester["id"] and f["response_url"] for f in fu["done"])
     rows = client.get(f"/api/reports/cajas/records?store_id={stores[0][0]}", headers=admin).json()
     by_sku = {r["sku_id"]: r for r in rows}
-    assert by_sku[refrig[0]]["distributor"] == "Ballester" and by_sku[refrig[0]]["distributor_response_at"]
+    assert by_sku[refrig[0]]["distributor"] == "Ballester Hermanos, Inc" and by_sku[refrig[0]]["distributor_response_at"]
     assert by_sku[secos[0]]["message_sent_at"] and by_sku[secos[0]]["distributor_response_at"] is None
     # Dashboard: per store, visits with messages still to send / still waiting for a reply
     row = next(r for r in client.get("/api/reports/cajas?group_by=store", headers=admin).json()["rows"] if r["key"] == stores[0][0])
@@ -393,11 +393,11 @@ def test_distributor_rule_falls_back_to_section():
         def __init__(self, category, section):
             self.category, self.section = category, section
 
-    assert distributor_for(Sku("Productos Congelados", "congelados")) == "Ballester"
-    assert distributor_for(Sku("productos refrigerados ", "produce")) == "Ballester"
-    assert distributor_for(Sku("Productos Secos", "provisiones")) == "Méndez y Compañía"
-    assert distributor_for(Sku(None, "provisiones")) == "Méndez y Compañía"
-    assert distributor_for(Sku("Otra", "congelados")) == "Ballester"
+    assert distributor_for(Sku("Productos Congelados", "congelados")) == "Ballester Hermanos, Inc"
+    assert distributor_for(Sku("productos refrigerados ", "produce")) == "Ballester Hermanos, Inc"
+    assert distributor_for(Sku("Productos Secos", "provisiones")) == "Mendez & Co"
+    assert distributor_for(Sku(None, "provisiones")) == "Mendez & Co"
+    assert distributor_for(Sku("Otra", "congelados")) == "Ballester Hermanos, Inc"
     assert distributor_for(Sku("Beverages", None)) is None
 
 

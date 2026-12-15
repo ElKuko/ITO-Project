@@ -429,8 +429,8 @@ class ImageAnnotation(Base):
 
 
 class Seller(Base):
-    """Who receives replenishment requests: one row per distributor (Ballester,
-    Méndez y Compañía), created automatically. The merchandiser picks the actual
+    """Who receives replenishment requests: one row per distributor (Ballester Hermanos, Inc,
+    Mendez & Co), created automatically. The merchandiser picks the actual
     contact in WhatsApp/SMS, so no phone is needed."""
     __tablename__ = "sellers"
 
