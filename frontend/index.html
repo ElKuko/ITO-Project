@@ -10,7 +10,7 @@
   <title>Ito Merchandising</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="/css/style.css?v=20261216e">
+  <link rel="stylesheet" href="/css/style.css?v=20261216f">
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
 </head>
@@ -203,10 +203,18 @@
             <div class="skr-gate" id="skr-gate"></div>
             <div class="skr-list" id="skr-list"></div>
             <section class="skr-encargado" id="skr-encargado" hidden>
-              <label for="encargado-input">¿Quién es el encargado del área? <span class="req" aria-hidden="true">*</span></label>
-              <input type="text" id="encargado-input" maxlength="120" placeholder="Nombre del encargado" autocomplete="off"
-                aria-required="true" oninput="onEncargadoInput(this.value)" onblur="saveEncargado()">
-              <p class="skr-encargado-hint" id="encargado-hint">Requerido para completar la sección.</p>
+              <div class="skr-encargado-title" id="encargado-title">¿Quién es el encargado del área? <span class="req" aria-hidden="true">*</span></div>
+              <div class="skr-encargado-fields" role="group" aria-labelledby="encargado-title">
+                <label>Nombre
+                  <input type="text" id="encargado-nombre" maxlength="60" autocomplete="off" autocapitalize="words" aria-required="true"
+                    oninput="onEncargadoInput('nombre', this.value)" onblur="saveEncargado()">
+                </label>
+                <label>Apellido
+                  <input type="text" id="encargado-apellido" maxlength="60" autocomplete="off" autocapitalize="words" aria-required="true"
+                    oninput="onEncargadoInput('apellido', this.value)" onblur="saveEncargado()">
+                </label>
+              </div>
+              <p class="skr-encargado-hint" id="encargado-hint" aria-live="polite">Nombre y apellido requeridos para completar la sección.</p>
             </section>
             <div class="skr-pairs" id="skr-pairs"></div>
 
@@ -929,8 +937,8 @@
     </div>
   </div>
 
-  <script src="/js/api.js?v=20261216e"></script>
-  <script src="/js/app.js?v=20261216e"></script>
+  <script src="/js/api.js?v=20261216f"></script>
+  <script src="/js/app.js?v=20261216f"></script>
   <script>
     // Register service worker for PWA
     if ('serviceWorker' in navigator) {

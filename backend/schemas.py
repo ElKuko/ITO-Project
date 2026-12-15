@@ -235,7 +235,8 @@ class SkuReportSave(BaseModel):
 
 class EncargadoUpdate(BaseModel):
     segment: str
-    encargado: Optional[str] = None
+    nombre: Optional[str] = None
+    apellido: Optional[str] = None
 
 
 class NoSeCompraUpdate(BaseModel):

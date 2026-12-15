@@ -2826,7 +2826,8 @@ function downloadDetalleCsv() {
     ['Mensaje enviado', r => { const p = prParts(r.message_sent_at); return p.date ? `${p.date} ${p.time}` : ''; }],
     ['Respuesta del distribuidor', r => { const p = prParts(r.distributor_response_at); return p.date ? `${p.date} ${p.time}` : (r.message_sent_at ? 'Pendiente' : ''); }],
     ['Sección', r => SEGMENT_LABELS_NEW[r.section_id] || r.section_id],
-    ['Encargado del área', r => r.encargado_area || ''],
+    ['Encargado (nombre)', r => r.encargado_nombre || ''],
+    ['Encargado (apellido)', r => r.encargado_apellido || ''],
     ['Código SKU', r => r.sku_code], ['SKU', r => r.sku_name],
     ['No se compra', r => (r.no_se_compra ? 'Sí' : 'No')],
     ['Cajas puestas', r => r.cajas_puestas ?? ''], ['Cajas para ordenar', r => r.cajas_faltaron ?? ''],
@@ -5475,7 +5476,8 @@ async function loadSkuReport(segment, visitId = visitState.visitId) {
     editable: data.editable,
     counts: Object.fromEntries(data.skus.map(s => [s.id, { p: s.cajas_puestas, f: s.cajas_faltaron }])),
     notBought: new Set(data.skus.filter(s => s.no_se_compra).map(s => s.id)),
-    encargado: data.encargado || '',
+    encargadoNombre: data.encargado_nombre || '',
+    encargadoApellido: data.encargado_apellido || '',
     pairs: data.pairs,
     dirty: false,
   };
@@ -5595,10 +5597,11 @@ function setSaveWarning(err) {
 async function completarSeccion(btn) {
   const report = currentSkuReport();
   if (!report) return;
-  if (!(report.encargado || '').trim()) {
-    const input = document.getElementById('encargado-input');
-    toast('Escriba quién es el encargado del área para completar la sección.', 4000);
-    document.getElementById('skr-encargado').classList.add('is-missing');
+  const encProblem = encargadoProblem(report);
+  if (encProblem) {
+    const input = document.getElementById(validNamePart(report.encargadoNombre) ? 'encargado-apellido' : 'encargado-nombre');
+    toast(encProblem, 4000);
+    updateEncargadoState(report, true);
     input.scrollIntoView({ behavior: 'smooth', block: 'center' });
     input.focus();
     return;
@@ -5801,25 +5804,52 @@ function renderGondola(pair, report, visibleIds) {
     </section>`;
 }
 
-// "¿Quién es el encargado del área?" — one per section, required to complete it.
+// "¿Quién es el encargado del área?" — first and last name, one per section, required to complete it.
 let encargadoTimer = null;
+const NAME_PART_RE = /^[A-Za-zÀ-ÖØ-öø-ÿÑñ][A-Za-zÀ-ÖØ-öø-ÿÑñ'’ .-]*$/;
+
+function validNamePart(value) {
+  const v = (value || '').trim();
+  return NAME_PART_RE.test(v) && [...v].filter(ch => /\p{L}/u.test(ch)).length >= 2;
+}
+
+function encargadoProblem(report) {
+  const n = report.encargadoNombre, a = report.encargadoApellido;
+  if (!(n || '').trim() && !(a || '').trim()) return 'Escriba el nombre y el apellido del encargado del área.';
+  if (!validNamePart(n)) return 'Escriba el nombre del encargado (al menos 2 letras, sin números).';
+  if (!validNamePart(a)) return 'Escriba el apellido del encargado (al menos 2 letras, sin números).';
+  return null;
+}
 
 function renderEncargadoField(report) {
   const box = document.getElementById('skr-encargado');
-  const input = document.getElementById('encargado-input');
   box.hidden = skuReport.gated || !report.skus.length;
-  if (document.activeElement !== input) input.value = report.encargado || '';
-  input.disabled = !!visitState.readOnly;
-  box.classList.toggle('is-done', !!(report.encargado || '').trim());
+  for (const [id, key] of [['encargado-nombre', 'encargadoNombre'], ['encargado-apellido', 'encargadoApellido']]) {
+    const input = document.getElementById(id);
+    if (document.activeElement !== input) input.value = report[key] || '';
+    input.disabled = !!visitState.readOnly;
+  }
+  updateEncargadoState(report, false);
 }
 
-function onEncargadoInput(value) {
+function updateEncargadoState(report, showErrors) {
+  const box = document.getElementById('skr-encargado');
+  const problem = encargadoProblem(report);
+  box.classList.toggle('is-done', !problem);
+  if (!problem) box.classList.remove('is-missing');
+  if (showErrors && problem) box.classList.add('is-missing');
+  document.getElementById('encargado-hint').textContent = problem && box.classList.contains('is-missing')
+    ? problem : problem ? 'Nombre y apellido requeridos para completar la sección.' : '✓ Encargado registrado';
+  document.getElementById('encargado-nombre').setAttribute('aria-invalid', String(box.classList.contains('is-missing') && !validNamePart(report.encargadoNombre)));
+  document.getElementById('encargado-apellido').setAttribute('aria-invalid', String(box.classList.contains('is-missing') && !validNamePart(report.encargadoApellido)));
+}
+
+function onEncargadoInput(part, value) {
   const report = currentSkuReport();
   if (!report) return;
-  report.encargado = value;
+  report[part === 'nombre' ? 'encargadoNombre' : 'encargadoApellido'] = value;
   report.encargadoDirty = true;
-  document.getElementById('skr-encargado').classList.toggle('is-done', !!value.trim());
-  if (value.trim()) document.getElementById('skr-encargado').classList.remove('is-missing');
+  updateEncargadoState(report, false);
   clearTimeout(encargadoTimer);
   encargadoTimer = setTimeout(() => saveEncargado().catch(() => {}), 800);
 }
@@ -5831,7 +5861,9 @@ async function saveEncargado() {
   if (!report || !report.encargadoDirty || visitState.readOnly) return;
   report.encargadoDirty = false;
   try {
-    await apiPut(`/visits/${visitState.visitId}/sku-report/encargado`, { segment, encargado: report.encargado });
+    await apiPut(`/visits/${visitState.visitId}/sku-report/encargado`, {
+      segment, nombre: report.encargadoNombre, apellido: report.encargadoApellido,
+    });
   } catch (err) {
     report.encargadoDirty = true;
     setSaveWarning(err);

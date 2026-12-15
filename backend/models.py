@@ -502,5 +502,7 @@ class VisitSection(Base):
     id = Column(Integer, primary_key=True, index=True)
     visit_id = Column(Integer, ForeignKey("store_visits.id"), nullable=False, index=True)
     segment = Column(String(30), nullable=False)  # produce | provisiones | congelados
-    encargado = Column(String(120), nullable=True)  # "¿Quién es el encargado del área?"
+    encargado = Column(String(120), nullable=True)  # full name, "Nombre Apellido"
+    encargado_nombre = Column(String(60), nullable=True)
+    encargado_apellido = Column(String(60), nullable=True)
     updated_at = Column(DateTime, nullable=True)

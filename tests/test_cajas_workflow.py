@@ -60,8 +60,9 @@ def send_all_messages(visit, headers):
     return client.get(f"/api/visits/{visit}/communication", headers=headers).json()
 
 
-def set_encargado(visit, headers, segment, name="Pedro (gerente de turno)"):
-    r = client.put(f"/api/visits/{visit}/sku-report/encargado", headers=headers, json={"segment": segment, "encargado": name})
+def set_encargado(visit, headers, segment, nombre="Pedro", apellido="Martínez"):
+    r = client.put(f"/api/visits/{visit}/sku-report/encargado", headers=headers,
+                   json={"segment": segment, "nombre": nombre, "apellido": apellido})
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -169,11 +170,15 @@ def test_cajas_workflow():
     assert status() == {"produce": "en_progreso", "provisiones": "en_progreso", "congelados": "no_aplica"}
     r = client.put(f"/api/visits/{visit}/complete", json={}, headers=merch)
     assert r.status_code == 400 and "encargado" in r.json()["detail"]
-    assert set_encargado(visit, merch, "produce", "  ")["status"] == "en_progreso"  # blank doesn't count
-    assert set_encargado(visit, merch, "produce")["encargado"] == "Pedro (gerente de turno)"
-    set_encargado(visit, merch, "provisiones", "Ana")
+    # First AND last name are required, each at least 2 letters, no digits
+    for nombre, apellido in (("  ", "  "), ("Pedro", ""), ("", "Martínez"), ("P", "M"), ("Pedro2", "Martínez")):
+        assert set_encargado(visit, merch, "produce", nombre, apellido)["status"] == "en_progreso", (nombre, apellido)
+    done = set_encargado(visit, merch, "produce", " José-Luis ", "O'Neill Peña")
+    assert done["status"] == "completado" and done["encargado"] == "José-Luis O'Neill Peña"
+    set_encargado(visit, merch, "provisiones", "Ana", "Rivera")
     assert status() == {"produce": "completado", "provisiones": "completado", "congelados": "no_aplica"}
-    assert client.get(f"/api/visits/{visit}/sku-report?segment=provisiones", headers=merch).json()["encargado"] == "Ana"
+    rep_ = client.get(f"/api/visits/{visit}/sku-report?segment=provisiones", headers=merch).json()
+    assert (rep_["encargado_nombre"], rep_["encargado_apellido"]) == ("Ana", "Rivera")
     pairs = client.get(f"/api/visits/{visit}/sku-report?segment=produce", headers=merch).json()["pairs"]
     assert len(pairs) == 1 and pairs[0]["antes"] and pairs[0]["despues"]
     # SKU photos can't bypass the pair rules through the generic upload

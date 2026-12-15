@@ -4813,3 +4813,9 @@ button.skr-pair-photo { width: 100%; padding: 0; border: none; cursor: pointer; 
 .skr-footer { padding: 6px 16px; }
 .skr-footer-stats { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; font-size: 13px; }
 .skr-card { gap: 8px; padding: 12px; }
+.skr-encargado-title { font-size: 15px; font-weight: 800; color: var(--skr-ink); }
+.skr-encargado-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.skr-encargado-fields label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 700; color: var(--skr-ink-2); }
+.skr-encargado-fields input { min-width: 0; width: 100%; }
+.skr-encargado input[aria-invalid="true"] { border-color: #B3261E; }
+.skr-encargado.is-done .skr-encargado-hint { color: #22652A; font-weight: 700; }

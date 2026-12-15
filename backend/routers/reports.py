@@ -245,6 +245,15 @@ def _communication_by_visit(db, visit_ids) -> dict:
     return out
 
 
+def _encargado_cols(cache: dict, db, visit_id: int, segment: str) -> dict:
+    from .visits import _encargado
+    if (visit_id, segment) not in cache:
+        cache[(visit_id, segment)] = _encargado(db, visit_id, segment)
+    e = cache[(visit_id, segment)]
+    return {"encargado_area": e["full"] or None, "encargado_nombre": e["nombre"] or None,
+            "encargado_apellido": e["apellido"] or None}
+
+
 def _rates(puestas: int, faltaron: int) -> dict:
     total = puestas + faltaron
     return {
@@ -385,9 +394,8 @@ def get_cajas_records(
             for item in __import__("json").loads(m.items):
                 reply_by_sku[(m.visit_id, item["sku_id"])] = (m.seller_name, m.evidence_at, m.response_at)
 
-    from ..models import VisitSection
-    encargados = {(r.visit_id, r.segment): r.encargado for r in db.query(VisitSection).filter(
-        VisitSection.visit_id.in_(visit_ids))} if visit_ids else {}
+    from .visits import _encargado
+    encargados = {}
 
     pair_cache = {}
 
@@ -415,7 +423,7 @@ def get_cajas_records(
             "merchandiser_id": v.user_id,
             "merchandiser_name": v.user.full_name if v.user else None,
             "section_id": a.segment,
-            "encargado_area": encargados.get((v.id, a.segment)),
+            **_encargado_cols(encargados, db, v.id, a.segment),
             "sku_id": a.sku_id,
             "sku_code": a.sku_code,
             "sku_name": a.sku_name or (a.sku.name if a.sku else None),

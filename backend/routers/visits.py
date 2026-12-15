@@ -470,9 +470,28 @@ def _segment_gate(db: Session, visit: StoreVisit, segment: str):
     return sku_ids, actions, pairs, unclassified
 
 
-def _encargado(db: Session, visit_id: int, segment: str):
+import re as _re
+
+_NAME_PART = _re.compile(r"^[A-Za-zÀ-ÖØ-öø-ÿÑñ][A-Za-zÀ-ÖØ-öø-ÿÑñ'’ .-]*$")
+
+
+def _valid_name_part(value) -> bool:
+    """A first or last name: at least 2 letters, letters/accents/ñ/spaces/'/-/. only."""
+    v = (value or "").strip()
+    return bool(_NAME_PART.match(v)) and sum(ch.isalpha() for ch in v) >= 2
+
+
+def _encargado(db: Session, visit_id: int, segment: str) -> dict:
+    """The section's "encargado del área": first name, last name, full name, and whether
+    both parts are valid. Older single-field answers are split at the first space."""
     row = db.query(VisitSection).filter_by(visit_id=visit_id, segment=segment).first()
-    return row.encargado if row and row.encargado else None
+    nombre = (row.encargado_nombre or "").strip() if row else ""
+    apellido = (row.encargado_apellido or "").strip() if row else ""
+    if row and row.encargado and not nombre and not apellido:
+        nombre, _, apellido = row.encargado.strip().partition(" ")
+        apellido = apellido.strip()
+    ok = _valid_name_part(nombre) and _valid_name_part(apellido)
+    return {"nombre": nombre, "apellido": apellido, "full": f"{nombre} {apellido}".strip(), "ok": ok}
 
 
 def _segment_summary(db: Session, visit: StoreVisit, segment: str) -> dict:
@@ -480,19 +499,21 @@ def _segment_summary(db: Session, visit: StoreVisit, segment: str) -> dict:
     and it belongs to a góndola that has both its foto antes and foto después. The section
     is complete when all its SKUs are and "¿Quién es el encargado del área?" is answered."""
     sku_ids, actions, pairs, unclassified = _segment_gate(db, visit, segment)
-    encargado = _encargado(db, visit.id, segment)
+    enc = _encargado(db, visit.id, segment)
     registered = [actions[i] for i in sku_ids if _is_registered(actions.get(i))]
     not_bought = [i for i in sku_ids if _is_not_bought(actions.get(i))]
     in_pair = {i for p in pairs for i in p["sku_ids"]} & set(sku_ids)
     with_after = {i for p in pairs if p["despues"] for i in p["sku_ids"]} & set(sku_ids)
     complete = [a for a in registered if a.sku_id in with_after] + not_bought
     status = _segment_state(len(sku_ids), len(registered), len(complete), bool(registered or pairs or not_bought))
-    if status == "completado" and not encargado:
+    if status == "completado" and not enc["ok"]:
         status = "en_progreso"
     return {
         "segment": segment,
         "status": status,
-        "encargado": encargado,
+        "encargado": enc["full"] if enc["ok"] else None,
+        "encargado_nombre": enc["nombre"],
+        "encargado_apellido": enc["apellido"],
         "skus_total": len(sku_ids),
         "skus_pending_photo": len(unclassified),  # > 0: still in the "fotos antes" gate
         "skus_no_se_compra": len(not_bought),
@@ -541,7 +562,8 @@ def get_sku_report(
 
     return {
         "segment": segment,
-        "encargado": _encargado(db, visit_id, segment),
+        "encargado_nombre": _encargado(db, visit_id, segment)["nombre"],
+        "encargado_apellido": _encargado(db, visit_id, segment)["apellido"],
         "editable": not _is_submitted(visit) or current_user.role == "admin",
         "skus": [{**s, **counts(s["id"])} for s in skus],
         "pairs": [_pair_out(p) for p in _segment_pairs(db, visit_id, segment)],
@@ -893,7 +915,8 @@ def set_encargado(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Answer "¿Quién es el encargado del área?" for a section of the visit (required to complete it)."""
+    """Answer "¿Quién es el encargado del área?" (first and last name) for a section of the visit.
+    Partial answers are saved as typed; the section is only complete when both are valid."""
     _check_segment(req.segment)
     visit = _get_own_visit(db, visit_id, current_user)
     if _is_submitted(visit) and current_user.role != "admin":
@@ -902,7 +925,9 @@ def set_encargado(
     if row is None:
         row = VisitSection(visit_id=visit.id, segment=req.segment)
         db.add(row)
-    row.encargado = (req.encargado or "").strip()[:120] or None
+    row.encargado_nombre = (req.nombre or "").strip()[:60] or None
+    row.encargado_apellido = (req.apellido or "").strip()[:60] or None
+    row.encargado = " ".join(p for p in (row.encargado_nombre, row.encargado_apellido) if p) or None
     row.updated_at = datetime.utcnow()
     db.commit()
     return _segment_summary(db, visit, req.segment)
@@ -1032,7 +1057,8 @@ async def complete_visit(
     if incomplete:
         detail = "; ".join(
             f"{s['segment'].capitalize()}: {s['skus_total'] - s['skus_complete']} SKU(s) sin completar"
-            if s["skus_complete"] < s["skus_total"] else f"{s['segment'].capitalize()}: falta el encargado del área"
+            if s["skus_complete"] < s["skus_total"]
+            else f"{s['segment'].capitalize()}: falta el nombre y apellido del encargado del área"
             for s in incomplete
         )
         raise HTTPException(status_code=400, detail=f"Faltan secciones por completar — {detail}")
