@@ -6277,6 +6277,8 @@ function renderCommunication() {
     `<li><span>${escapeHtml(i.sku_code || '')} – ${escapeHtml(i.sku_name)}</span><b>${i.cajas}</b></li>`).join('')}</ul>`;
 
   el.innerHTML = `
+    <button type="button" class="comm-back" onclick="${done ? 'loadVisitPage()' : `showVisitDetail(${d.visit_id})`}">
+      ← ${done ? 'Volver al inicio' : 'Volver al resumen de la visita'}</button>
     <div class="card comm-head">
       <div class="skr-gate-step">${done ? 'Visita finalizada' : 'Último paso · Avisar a distribuidores (requerido)'}</div>
       <h3 style="margin:4px 0;">${escapeHtml(d.store_name || '')}</h3>
