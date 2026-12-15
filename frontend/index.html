@@ -10,7 +10,7 @@
   <title>Ito Merchandising</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="/css/style.css?v=20261215q">
+  <link rel="stylesheet" href="/css/style.css?v=20261215w">
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
 </head>
@@ -67,8 +67,11 @@
             <span class="step active" data-step="1">1</span>
             <span class="step" data-step="2">2</span>
             <span class="step" data-step="5">3</span>
+            <span class="step" data-step="6">4</span>
           </div>
         </div>
+
+        <div class="visit-readonly-banner" id="visit-readonly-banner" hidden>Visita enviada · solo lectura</div>
 
         <!-- Step 0: Store Selection (before starting) -->
         <div id="visit-step-0" class="visit-step active">
@@ -97,7 +100,7 @@
         <!-- Step 1: Arrival Photo (Proof of Presence) -->
         <div id="visit-step-1" class="visit-step">
           <div class="card">
-            <h3>Paso 1: Foto de Llegada</h3>
+            <h3>Foto de llegada</h3>
             <p class="meta">Tome una foto del frente de la tienda como prueba de presencia.</p>
             <div class="photo-capture-area" id="arrival-photo-area">
               <button class="btn btn-primary btn-block" onclick="capturePhoto('arrival_proof')">
@@ -118,7 +121,7 @@
         <!-- Step 2: Segment Selection -->
         <div id="visit-step-2" class="visit-step">
           <div class="card">
-            <h3>Paso 2: Seleccionar Sección</h3>
+            <h3>Secciones</h3>
             <p class="meta">Seleccione la sección de la tienda donde va a trabajar. Complete todas para enviar la visita.</p>
 
             <div class="segment-grid" id="segment-grid">
@@ -250,6 +253,13 @@
           </div>
         </div>
 
+        <!-- One back/forward bar for every step of the visit (see renderWizardNav) -->
+        <nav class="wizard-nav" id="wizard-nav" aria-label="Navegación de la visita">
+          <button type="button" class="wizard-btn" id="wizard-back" onclick="wizardBack()">← Atrás</button>
+          <span class="wizard-step" id="wizard-step"></span>
+          <button type="button" class="wizard-btn is-primary" id="wizard-next" onclick="wizardNext()">Siguiente →</button>
+        </nav>
+
         <!-- After submission: send replenishment messages to sellers + evidence -->
         <div id="visit-step-6" class="visit-step">
           <div id="comm-screen"></div>
@@ -259,7 +269,7 @@
         <!-- Step 3 (indicator): Completar visita -->
         <div id="visit-step-5" class="visit-step">
           <div class="card">
-            <h3>Paso 3: Revisar y Enviar</h3>
+            <h3>Revisar y enviar</h3>
             <div class="visit-summary" id="visit-summary"></div>
             <div class="form-group" style="margin-top:16px;">
               <label for="visit-notes">Observaciones de la visita</label>
@@ -930,8 +940,8 @@
     </div>
   </div>
 
-  <script src="/js/api.js?v=20261215q"></script>
-  <script src="/js/app.js?v=20261215q"></script>
+  <script src="/js/api.js?v=20261215w"></script>
+  <script src="/js/app.js?v=20261215w"></script>
   <script>
     // Register service worker for PWA
     if ('serviceWorker' in navigator) {

@@ -4732,3 +4732,46 @@ button.skr-pair-photo { width: 100%; padding: 0; border: none; cursor: pointer; 
   display: inline-flex; align-items: center; min-height: 44px; margin: 4px 0 8px; padding: 0 4px;
   border: none; background: none; color: var(--primary); font: inherit; font-size: 15px; font-weight: 700; cursor: pointer;
 }
+
+/* Visit navigation: one back/forward bar on every step */
+#page-visit .container { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
+.wizard-nav {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 150;
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+  background: #fff; border-top: 1px solid var(--border); box-shadow: 0 -2px 10px rgba(0, 0, 0, .06);
+}
+.wizard-btn {
+  min-height: 48px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--border);
+  background: #fff; color: var(--text); font: inherit; font-size: 15px; font-weight: 700; cursor: pointer;
+}
+#wizard-back { justify-self: start; }
+#wizard-next { justify-self: end; }
+.wizard-btn.is-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+.wizard-btn:disabled { opacity: .4; cursor: default; }
+.wizard-btn[hidden] { display: none; }
+.wizard-step { font-size: 12px; font-weight: 600; color: var(--text-secondary); text-align: center; white-space: nowrap; }
+@media (min-width: 720px) {
+  .wizard-nav { left: 50%; transform: translateX(-50%); width: min(720px, 100%); border-radius: 16px 16px 0 0; }
+}
+/* The bar replaces each step's own navigation buttons (kept in the page, hidden, as the source of truth) */
+#page-visit .step-nav-buttons, #btn-start-visit, #page-visit .skr-back, #btn-completar-seccion { display: none !important; }
+.skr-footer { bottom: calc(68px + env(safe-area-inset-bottom)); }
+
+/* Reviewing a submitted visit: same screens, nothing editable */
+.visit-readonly-banner {
+  margin: 8px 0; padding: 8px 12px; border-radius: 10px; background: #EEF2F8; color: #1F4FA8;
+  font-size: 14px; font-weight: 700; text-align: center;
+}
+.visit-readonly-banner[hidden] { display: none; }
+#page-visit.is-readonly #arrival-photo-area > button,
+#page-visit.is-readonly .skr-dec, #page-visit.is-readonly .skr-inc, #page-visit.is-readonly .skr-zero,
+#page-visit.is-readonly .gnd-foot, #page-visit.is-readonly .skr-gate-cta { display: none !important; }
+#page-visit.is-readonly .skr-val { pointer-events: none; }
+/* The bottom bar is the single step counter */
+#page-visit .step-indicator-row { display: none; }
+.wizard-btn { white-space: nowrap; }
+.wizard-step { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 380px) { .wizard-step { display: none; } .wizard-nav { grid-template-columns: 1fr 1fr; } }
+/* Toasts sit above the visit's bottom bar */
+.toast { bottom: calc(92px + env(safe-area-inset-bottom)); }

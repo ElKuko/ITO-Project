@@ -173,6 +173,7 @@ function resetVisitState() {
     },
     photos: { arrival: null },
     gps: { lat: null, lng: null, accuracy: null },
+    readOnly: false,  // a submitted visit being reviewed (Atrás from the messages screen)
   };
   clearSavedVisitProgress();
 }
@@ -180,7 +181,7 @@ function resetVisitState() {
 // ── Visit State Persistence ─────────────────────────────────────────────────
 
 function saveVisitProgress() {
-  if (!visitState.visitId) return;
+  if (!visitState.visitId || visitState.readOnly) return;
 
   const toSave = {
     visitState: {
@@ -278,6 +279,11 @@ async function loadVisitPage() {
   // No saved progress - start fresh
   resetVisitState();
   resetWorkflowState();
+  selectedStoreId = null;
+  const search = document.getElementById('store-search');
+  if (search) search.value = '';
+  const startBtn = document.getElementById('btn-start-visit');
+  if (startBtn) startBtn.disabled = true;
   showStep(0);
 
   // Clear arrival preview
@@ -468,6 +474,11 @@ function showStep(stepNum) {
   // Load step-specific data
   if (stepNum === 2) updateSegmentStatuses();
   if (stepNum === 5) showVisitSummary();
+  document.getElementById('page-visit').classList.toggle('is-readonly', !!visitState.readOnly);
+  const notesEl = document.getElementById('visit-notes');
+  if (notesEl) notesEl.disabled = !!visitState.readOnly;
+  document.getElementById('visit-readonly-banner').hidden = !visitState.readOnly || stepNum === 0;
+  renderWizardNav();
 
 }
 
@@ -5417,7 +5428,8 @@ async function goToSubmit() {
 }
 
 function backToSegmentWork() {
-  enterSegment(workflowState.currentSegment || 'produce');
+  workflowState.currentSegment = null;
+  showStep(2);
 }
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -5669,6 +5681,7 @@ function renderSkuReport() {
   renderPhotoGate(report, pendingPhoto);
   if (skuReport.gated) {
     listEl.innerHTML = '';
+    renderWizardNav();
     return;
   }
 
@@ -5692,6 +5705,7 @@ function renderSkuReport() {
   }
 
   if (focusKey) listEl.querySelector(`[data-focus-key="${focusKey}"]`)?.focus();
+  renderWizardNav();
 }
 
 function renderPhotoGate(report, pendingPhoto) {
@@ -5702,7 +5716,7 @@ function renderPhotoGate(report, pendingPhoto) {
   const nsc = report.skus.filter(s => isNotBought(report, s.id)).length;
   el.innerHTML = `
     <section class="skr-gate-card" aria-labelledby="skr-gate-title">
-      <div class="skr-gate-step">Paso 1 de 2 · Fotos antes</div>
+      <div class="skr-gate-step">Fotos antes</div>
       <h3 id="skr-gate-title">Fotografíe cada góndola antes de trabajar</h3>
       <p>Tome una foto y marque los SKUs que aparecen en ella. Si un SKU está aprobado pero la tienda no lo compra,
         márquelo <b>No se compra</b> en la misma lista. Repita hasta cubrir todos los SKUs.</p>
@@ -6255,6 +6269,7 @@ async function resumeUnsentCommunication() {
 
 async function openCommunication(visitId) {
   commState = { visitId, data: null, evidenceFor: null };
+  await useSubmittedVisit(visitId);
   showStep(6);
   const el = document.getElementById('comm-screen');
   el.innerHTML = '<div class="card"><p class="meta">Cargando mensajes…</p></div>';
@@ -6277,8 +6292,6 @@ function renderCommunication() {
     `<li><span>${escapeHtml(i.sku_code || '')} – ${escapeHtml(i.sku_name)}</span><b>${i.cajas}</b></li>`).join('')}</ul>`;
 
   el.innerHTML = `
-    <button type="button" class="comm-back" onclick="${done ? 'loadVisitPage()' : `showVisitDetail(${d.visit_id})`}">
-      ← ${done ? 'Volver al inicio' : 'Volver al resumen de la visita'}</button>
     <div class="card comm-head">
       <div class="skr-gate-step">${done ? 'Visita finalizada' : 'Último paso · Avisar a distribuidores (requerido)'}</div>
       <h3 style="margin:4px 0;">${escapeHtml(d.store_name || '')}</h3>
@@ -6322,11 +6335,11 @@ function renderCommunication() {
       </section>`).join('')}
     <div class="comm-foot">
       ${done
-        ? `<div class="comm-final">✓ Visita finalizada</div>
-           <button type="button" class="btn btn-primary btn-block" onclick="loadVisitPage()">Volver al inicio</button>`
+        ? `<div class="comm-final">✓ Visita finalizada</div>`
         : `<p class="comm-required">Para cerrar la visita, envíe todos los mensajes y suba la captura de cada uno.
              No podrá iniciar otra visita hasta terminar.</p>`}
     </div>`;
+  renderWizardNav();
 }
 
 function markCommOpened(messageId, channel) {
@@ -6455,3 +6468,122 @@ function pickFollowupResponse(visitId, messageId) {
   };
   input.click();
 }
+
+
+// ══════════════════════════════════════════════════════════════════════════
+// ═══ VISIT NAVIGATION: one "← Atrás / Siguiente →" bar for every step ═════
+// ══════════════════════════════════════════════════════════════════════════
+//
+// Order: Tienda (0) → Foto de llegada (1) → Secciones (2) ⇄ una sección (3)
+//        → Revisar y enviar (5) → Mensajes (6).
+// Before submitting, "Siguiente" performs the step's action (start, complete section, send…).
+// After submitting, the visit is read-only and the bar just moves between the screens.
+
+const WIZARD_LABELS = { 0: 'Tienda', 1: 'Foto de llegada', 2: 'Secciones', 3: 'Sección', 5: 'Revisar y enviar', 6: 'Mensajes' };
+
+// Load a submitted visit into the wizard (read-only) so its screens can be reviewed.
+async function useSubmittedVisit(visitId) {
+  if (visitState.visitId === visitId && visitState.readOnly) return;
+  try {
+    const v = await apiGet(`/visits/${visitId}`);
+    const arrival = (v.photos || []).find(p => p.photo_type === 'arrival_proof');
+    resetWorkflowState();
+    visitState.visitId = v.id;
+    visitState.storeId = v.store_id;
+    visitState.storeName = v.store?.name || '';
+    visitState.photos = { arrival: arrival ? arrival.file_path : null };
+    visitState.notes = v.notes || '';
+    visitState.readOnly = true;
+    clearSavedVisitProgress();
+    const preview = document.getElementById('arrival-preview');
+    if (preview) preview.innerHTML = arrival ? `<img src="${escapeHtml(arrival.file_path)}" alt="Llegada">` : '';
+    const notes = document.getElementById('visit-notes');
+    if (notes) notes.value = visitState.notes;
+  } catch (err) {
+    console.error('Could not load submitted visit', err);
+  }
+}
+
+function wizardButtons() {
+  const ro = !!visitState.readOnly;
+  const disabledOf = id => document.getElementById(id)?.disabled;
+  switch (visitState.step) {
+    case 0:
+      return { back: null, next: { label: 'Iniciar visita →', enabled: !disabledOf('btn-start-visit'), go: () => startVisit() } };
+    case 1:
+      return {
+        back: ro ? null : { go: () => prevStep() },
+        next: { label: 'Siguiente →', enabled: ro || !disabledOf('btn-step1-next'), go: () => showStep(2) },
+      };
+    case 2:
+      return {
+        back: { go: () => showStep(1) },
+        next: ro
+          ? { label: 'Siguiente →', enabled: true, go: () => showStep(5) }
+          : { label: 'Revisar y enviar →', enabled: !disabledOf('btn-go-submit'), go: () => goToSubmit() },
+      };
+    case 3:
+      return {
+        back: { go: () => exitSegment() },
+        next: ro
+          ? { label: 'Siguiente →', enabled: true, go: () => exitSegment() }
+          : { label: 'Completar sección →', enabled: !skuReport.gated,
+              go: () => completarSeccion(document.getElementById('btn-completar-seccion')) },
+      };
+    case 5:
+      return {
+        back: { go: () => backToSegmentWork() },
+        next: ro
+          ? { label: 'Siguiente →', enabled: true, go: () => openCommunication(visitState.visitId) }
+          : { label: 'Enviar visita ✓', enabled: !disabledOf('btn-submit-visit'), go: () => submitVisit() },
+      };
+    case 6: {
+      const done = ['done', 'none'].includes(commState.data?.status);
+      return {
+        back: { go: () => showStep(5) },
+        next: { label: done ? 'Terminar ✓' : 'Siguiente →', enabled: done, go: () => loadVisitPage() },
+      };
+    }
+    default:
+      return { back: null, next: null };
+  }
+}
+
+function renderWizardNav() {
+  const nav = document.getElementById('wizard-nav');
+  if (!nav) return;
+  const { back, next } = wizardButtons();
+  const backBtn = document.getElementById('wizard-back');
+  const nextBtn = document.getElementById('wizard-next');
+  backBtn.disabled = !back;
+  backBtn.style.visibility = back ? 'visible' : 'hidden';
+  nextBtn.hidden = !next;
+  if (next) {
+    nextBtn.textContent = next.label;
+    nextBtn.disabled = !next.enabled;
+  }
+  const order = [0, 1, 2, 5, 6];
+  const pos = order.indexOf(visitState.step === 3 ? 2 : visitState.step);
+  document.getElementById('wizard-step').textContent =
+    `${WIZARD_LABELS[visitState.step] || ''}${pos >= 0 ? ` · ${pos + 1} de ${order.length}` : ''}`;
+}
+
+function wizardBack() {
+  const { back } = wizardButtons();
+  if (back) back.go();
+}
+
+function wizardNext() {
+  const { next } = wizardButtons();
+  if (next && next.enabled) next.go();
+}
+
+// The bar mirrors the steps' own (hidden) action buttons, so watch their enabled state.
+document.addEventListener('DOMContentLoaded', () => {
+  const ids = ['btn-start-visit', 'btn-step1-next', 'btn-go-submit', 'btn-submit-visit', 'btn-completar-seccion'];
+  const obs = new MutationObserver(() => renderWizardNav());
+  ids.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) obs.observe(el, { attributes: true, attributeFilter: ['disabled', 'class'] });
+  });
+});
