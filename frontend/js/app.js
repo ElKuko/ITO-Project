@@ -1310,7 +1310,7 @@ async function loadHistoryPage() {
       return;
     }
     container.innerHTML = visits.map(v => {
-      const date = new Date(v.start_time).toLocaleString();
+      const date = formatPrDate(v.start_time.endsWith('Z') ? v.start_time : v.start_time + 'Z', { dateStyle: 'medium', timeStyle: 'short' });
       const storeName = v.store ? v.store.name : `Tienda #${v.store_id}`;
       const photoCount = v.photos ? v.photos.length : 0;
       const actionCount = v.sku_actions ? v.sku_actions.length : 0;
@@ -1331,7 +1331,7 @@ async function loadHistoryPage() {
 async function showVisitDetail(visitId, highlightGroupId = null, highlightPhotoType = null) {
   try {
     const v = await apiGet(`/visits/${visitId}`);
-    const date = new Date(v.start_time).toLocaleString();
+    const date = formatPrDate(v.start_time.endsWith('Z') ? v.start_time : v.start_time + 'Z', { dateStyle: 'medium', timeStyle: 'short' });
     const storeName = v.store ? v.store.name : `Tienda #${v.store_id}`;
     const storeId = v.store_id;
     const userName = v.user ? v.user.full_name : `Usuario #${v.user_id}`;
