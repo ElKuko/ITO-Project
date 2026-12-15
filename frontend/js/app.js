@@ -3390,11 +3390,14 @@ async function sendMerchChatMessage() {
       data: messageData
     }));
     input.value = '';
+    input.style.height = '';
     clearMerchTaggedReference();
   } else {
     try {
       const response = await apiPost(`/chat/routes/${merchChatState.routeId}/messages`, messageData);
       input.value = '';
+      input.style.height = '';
+    input.style.height = '';
       clearMerchTaggedReference();
       handleIncomingMerchChatMessage(response);
     } catch (e) {
@@ -3468,7 +3471,7 @@ function setupMerchChatInput() {
 
   newInput.addEventListener('input', () => {
     newInput.style.height = 'auto';
-    newInput.style.height = Math.min(newInput.scrollHeight, 100) + 'px';
+    newInput.style.height = Math.min(newInput.scrollHeight + 2, 160) + 'px';
   });
 }
 
