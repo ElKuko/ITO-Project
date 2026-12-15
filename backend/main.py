@@ -186,6 +186,7 @@ app.include_router(annotations.router)
 app.include_router(reports.router)
 app.include_router(work_items.router)
 app.include_router(sellers.visit_router)
+app.include_router(sellers.followup_router)
 
 @app.get("/api/health")
 def health_check():

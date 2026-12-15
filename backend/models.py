@@ -462,5 +462,9 @@ class SellerMessage(Base):
     opened_channel = Column(String(20), nullable=True)  # whatsapp | sms | copy
     evidence_photo_id = Column(Integer, ForeignKey("visit_photos.id"), nullable=True)
     evidence_at = Column(DateTime, nullable=True)
+    # Follow-up after the visit (optional): evidence of the distributor's reply
+    response_photo_id = Column(Integer, ForeignKey("visit_photos.id"), nullable=True)
+    response_at = Column(DateTime, nullable=True)
 
-    evidence_photo = relationship("VisitPhoto")
+    evidence_photo = relationship("VisitPhoto", foreign_keys=[evidence_photo_id])
+    response_photo = relationship("VisitPhoto", foreign_keys=[response_photo_id])

@@ -22,6 +22,7 @@ from ..storage import storage
 from ..timeutil import to_pr
 
 visit_router = APIRouter(prefix="/api/visits", tags=["seller-communication"])
+followup_router = APIRouter(prefix="/api/follow-ups", tags=["follow-ups"])
 
 MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
           "septiembre", "octubre", "noviembre", "diciembre")
@@ -157,6 +158,8 @@ def _communication_out(db: Session, visit: StoreVisit) -> dict:
             "opened_channel": m.opened_channel,
             "evidence_url": m.evidence_photo.file_path if m.evidence_photo else None,
             "evidence_at": _iso(m.evidence_at),
+            "response_url": m.response_photo.file_path if m.response_photo else None,
+            "response_at": _iso(m.response_at),
         })
     sent = [m for m in out if m["seller_id"] is not None]
     return {
@@ -194,6 +197,16 @@ def mark_opened(visit_id: int, message_id: int, req: OpenedIn,
     return {"detail": "ok"}
 
 
+async def _store_screenshot(db: Session, visit: StoreVisit, file: UploadFile, photo_type: str) -> VisitPhoto:
+    ext = os.path.splitext(file.filename or "captura.jpg")[1] or ".jpg"
+    filename = f"{visit.id}_{photo_type}_{uuid.uuid4().hex}{ext}"
+    url = await storage.upload(await file.read(), filename, file.content_type or "image/jpeg")
+    photo = VisitPhoto(visit_id=visit.id, photo_type=photo_type, file_path=url, captured_at=datetime.utcnow())
+    db.add(photo)
+    db.flush()
+    return photo
+
+
 @visit_router.post("/{visit_id}/communication/{message_id}/evidence")
 async def upload_evidence(visit_id: int, message_id: int, file: UploadFile = File(...),
                           db: Session = Depends(get_db), user: User = Depends(get_current_user)):
@@ -203,13 +216,7 @@ async def upload_evidence(visit_id: int, message_id: int, file: UploadFile = Fil
     if visit.communication_status not in ("pending", "done"):
         raise HTTPException(status_code=400, detail="Esta visita no tiene mensajes pendientes")
     m = _message(db, visit, message_id)
-    ext = os.path.splitext(file.filename or "evidencia.jpg")[1] or ".jpg"
-    filename = f"{visit.id}_communication_evidence_{uuid.uuid4().hex}{ext}"
-    url = await storage.upload(await file.read(), filename, file.content_type or "image/jpeg")
-    photo = VisitPhoto(visit_id=visit.id, photo_type="communication_evidence", file_path=url,
-                       captured_at=datetime.utcnow())
-    db.add(photo)
-    db.flush()
+    photo = await _store_screenshot(db, visit, file, "communication_evidence")
     m.evidence_photo_id, m.evidence_at = photo.id, datetime.utcnow()
     db.flush()
 
@@ -221,3 +228,50 @@ async def upload_evidence(visit_id: int, message_id: int, file: UploadFile = Fil
         visit.communication_status, visit.finalized_at = "done", datetime.utcnow()
     db.commit()
     return _communication_out(db, visit)
+
+
+# ── Follow-ups ("Pendiente" tab): the distributor's reply ─────────────────
+
+@visit_router.post("/{visit_id}/communication/{message_id}/response")
+async def upload_response(visit_id: int, message_id: int, file: UploadFile = File(...),
+                          db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Optional follow-up: a screenshot of the distributor's reply to a message that was sent."""
+    visit = _own_visit(db, visit_id, user)
+    m = _message(db, visit, message_id)
+    if not m.evidence_photo_id:
+        raise HTTPException(status_code=400, detail="Primero envíe el mensaje")
+    photo = await _store_screenshot(db, visit, file, "communication_response")
+    m.response_photo_id, m.response_at = photo.id, datetime.utcnow()
+    db.commit()
+    return _communication_out(db, visit)
+
+
+@followup_router.get("/")
+def list_follow_ups(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """The merchandiser's follow-up tasks: sent messages still waiting for the distributor's
+    reply (oldest first), plus the most recently completed ones."""
+    q = db.query(SellerMessage, StoreVisit).join(StoreVisit, SellerMessage.visit_id == StoreVisit.id).filter(
+        SellerMessage.seller_id != None, SellerMessage.evidence_photo_id != None,
+    )
+    if user.role == "merchandiser":
+        q = q.filter(StoreVisit.user_id == user.id)
+
+    def out(m, v):
+        return {
+            "message_id": m.id,
+            "visit_id": v.id,
+            "store_name": v.store.name if v.store else None,
+            "visit_date": _iso(v.start_time),
+            "distributor": m.seller_name,
+            "sku_count": len(json.loads(m.items)),
+            "total_cajas": m.total_cajas,
+            "message_text": m.message_text,
+            "sent_at": _iso(m.evidence_at),
+            "evidence_url": m.evidence_photo.file_path if m.evidence_photo else None,
+            "response_url": m.response_photo.file_path if m.response_photo else None,
+            "response_at": _iso(m.response_at),
+        }
+
+    pending = q.filter(SellerMessage.response_photo_id == None).order_by(SellerMessage.evidence_at).all()
+    done = q.filter(SellerMessage.response_photo_id != None).order_by(SellerMessage.response_at.desc()).limit(10).all()
+    return {"pending": [out(m, v) for m, v in pending], "done": [out(m, v) for m, v in done]}

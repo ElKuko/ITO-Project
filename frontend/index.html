@@ -10,7 +10,7 @@
   <title>Ito Merchandising</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="/css/style.css?v=20261215a">
+  <link rel="stylesheet" href="/css/style.css?v=20261215c">
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
 </head>
@@ -53,7 +53,8 @@
       <button data-page="chat" id="nav-chat" onclick="navigateTo('chat')" style="display:none;">Chat</button>
       <button data-page="route-history" id="nav-route-history" onclick="navigateTo('route-history')" style="display:none;">Por Ruta</button>
       <button data-page="dashboard" id="nav-dashboard" onclick="navigateTo('dashboard')" style="display:none;">Dashboard</button>
-      <button data-page="approvals" onclick="navigateTo('approvals')">SKUs</button>
+      <button data-page="pendientes" id="nav-pendientes" onclick="navigateTo('pendientes')" style="display:none;">Pendiente<span class="nav-badge" id="pendientes-badge" hidden></span></button>
+      <button data-page="approvals" id="nav-approvals" onclick="navigateTo('approvals')" style="display:none;">SKUs</button>
       <button data-page="admin" id="nav-admin" onclick="navigateTo('admin')" style="display:none;">Admin</button>
     </nav>
 
@@ -72,7 +73,6 @@
 
         <!-- Step 0: Store Selection (before starting) -->
         <div id="visit-step-0" class="visit-step active">
-          <div id="pending-comm-card"></div>
           <div class="card route-progress-card" id="todays-route-card">
             <!-- Search bar -->
             <div class="search-container" style="margin-bottom: 16px;">
@@ -412,6 +412,16 @@
           <div id="cajas-store-list" class="cajas-store-list"><p class="meta">Cargando…</p></div>
         </div>
 
+      </div>
+    </div>
+
+    <!-- ═══ Page: Pendiente (merchandiser follow-ups) ═══ -->
+    <div id="page-pendientes" class="page">
+      <div class="container">
+        <h2 style="margin:16px 0 4px;">Pendiente</h2>
+        <p class="meta" style="margin:0 0 12px;">Cuando el distribuidor responda a un mensaje, suba una captura de su respuesta.</p>
+        <div id="pendientes-list"><p class="meta">Cargando…</p></div>
+        <input type="file" accept="image/*" id="followup-input" style="display:none">
       </div>
     </div>
 
@@ -947,8 +957,8 @@
     </div>
   </div>
 
-  <script src="/js/api.js?v=20261215a"></script>
-  <script src="/js/app.js?v=20261215a"></script>
+  <script src="/js/api.js?v=20261215c"></script>
+  <script src="/js/app.js?v=20261215c"></script>
   <script>
     // Register service worker for PWA
     if ('serviceWorker' in navigator) {

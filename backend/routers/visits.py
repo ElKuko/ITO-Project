@@ -93,6 +93,17 @@ def start_visit(
     if not db.query(Store).filter(Store.id == req.store_id).first():
         raise HTTPException(status_code=404, detail="Store not found")
 
+    # Sending the distributor messages is part of closing a visit: finish that first
+    unsent = db.query(StoreVisit).filter(
+        StoreVisit.user_id == current_user.id, StoreVisit.communication_status == "pending",
+    ).first()
+    if unsent:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Primero envíe los mensajes a los distribuidores de la visita a "
+                   f"{unsent.store.name if unsent.store else 'la tienda anterior'}.",
+        )
+
     # Check for duplicate visit to same store today
     today = datetime.utcnow().date()
     existing_visit = db.query(StoreVisit).filter(

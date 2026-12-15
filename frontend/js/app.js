@@ -70,9 +70,14 @@ function showApp() {
 
   // Show chat tab for merchandisers (admins have chat in Por Ruta)
   if (navChat) navChat.style.display = !isAdmin ? 'block' : 'none';
+  // Merchandisers get "Pendiente" (follow-ups); SKU approvals per store are for admins
+  document.getElementById('nav-pendientes').style.display = !isAdmin ? 'block' : 'none';
+  document.getElementById('nav-approvals').style.display = isAdmin ? 'block' : 'none';
+  if (!isAdmin) refreshPendientesBadge();
 
   // Restore last active tab or default to 'visit'
-  const lastTab = localStorage.getItem('activeTab') || 'visit';
+  let lastTab = localStorage.getItem('activeTab') || 'visit';
+  if ((lastTab === 'approvals' && !isAdmin) || (lastTab === 'pendientes' && isAdmin)) lastTab = 'visit';
   navigateTo(lastTab);
 }
 
@@ -95,6 +100,7 @@ function navigateTo(page) {
     case 'route-history': loadRouteHistoryPage(); break;
     case 'dashboard': loadDashboardPage(); break;
     case 'approvals': loadApprovalsPage(); break;
+    case 'pendientes': loadPendientesPage(); break;
     case 'admin': loadAdminPage(); break;
   }
 }
@@ -241,7 +247,7 @@ async function loadVisitPage() {
   } catch (err) {
     toast('Error cargando datos');
   }
-  loadPendingCommunication();
+  if (await resumeUnsentCommunication()) return;
 
   // Check for saved progress
   const saved = getSavedVisitProgress();
@@ -1539,10 +1545,14 @@ async function loadVisitCommDetail(visitId) {
       <div class="comm-detail-row">
         <div class="comm-detail-main">
           <div><b>${escapeHtml(m.seller_name)}</b> · ${m.items.length} SKUs · ${m.total_cajas} cajas para ordenar</div>
-          <div class="meta">${m.evidence_at ? 'Evidencia ' + formatPrDate(m.evidence_at, { dateStyle: 'short', timeStyle: 'short' }) : 'Sin evidencia'}${m.opened_channel ? ` · abierto por ${m.opened_channel}` : ''}</div>
+          <div class="meta">${m.evidence_at ? 'Enviado ' + formatPrDate(m.evidence_at, { dateStyle: 'short', timeStyle: 'short' }) : 'Sin evidencia de envío'}${m.opened_channel ? ` · abierto por ${m.opened_channel}` : ''}
+            · ${m.response_at ? 'Respuesta ' + formatPrDate(m.response_at, { dateStyle: 'short', timeStyle: 'short' }) : 'Sin respuesta aún'}</div>
           <details class="comm-preview"><summary>Ver mensaje</summary><pre>${escapeHtml(m.message_text)}</pre></details>
         </div>
-        ${m.evidence_url ? `<button type="button" class="gnd-photo" onclick="openPhotoViewer('${escapeHtml(m.evidence_url)}', 'Evidencia · ${escapeHtml(m.seller_name)}')"><img src="${escapeHtml(m.evidence_url)}" alt="Evidencia"><span>Evidencia</span></button>` : ''}
+        <div class="gnd-photos">
+          ${m.evidence_url ? `<button type="button" class="gnd-photo" onclick="openPhotoViewer('${escapeHtml(m.evidence_url)}', 'Envío · ${escapeHtml(m.seller_name)}')"><img src="${escapeHtml(m.evidence_url)}" alt="Envío"><span>Envío</span></button>` : ''}
+          ${m.response_url ? `<button type="button" class="gnd-photo" onclick="openPhotoViewer('${escapeHtml(m.response_url)}', 'Respuesta · ${escapeHtml(m.seller_name)}')"><img src="${escapeHtml(m.response_url)}" alt="Respuesta"><span>Respuesta</span></button>` : ''}
+        </div>
       </div>`).join('');
     el.innerHTML = `<div class="cajas-section">
       <div class="cajas-section-head"><strong>Comunicación a distribuidores</strong><span>${COMM_STATUS_LABELS[d.status] || '—'}</span></div>
@@ -3031,6 +3041,9 @@ function downloadDetalleCsv() {
     ['Tienda', r => r.store_name], ['Cadena', r => r.chain], ['Pueblo', r => r.pueblo], ['Región', r => r.region],
     ['Mercaderista', r => r.merchandiser_name],
     ['Estado de la visita', r => COMM_STATUS_LABELS[r.communication_status] || 'Finalizada'],
+    ['Distribuidor', r => r.distributor || ''],
+    ['Mensaje enviado', r => { const p = prParts(r.message_sent_at); return p.date ? `${p.date} ${p.time}` : ''; }],
+    ['Respuesta del distribuidor', r => { const p = prParts(r.distributor_response_at); return p.date ? `${p.date} ${p.time}` : (r.message_sent_at ? 'Pendiente' : ''); }],
     ['Sección', r => SEGMENT_LABELS_NEW[r.section_id] || r.section_id],
     ['Código SKU', r => r.sku_code], ['SKU', r => r.sku_name],
     ['No se compra', r => (r.no_se_compra ? 'Sí' : 'No')],
@@ -7372,24 +7385,17 @@ function smsLink(text) {
   return `sms:${isIOS ? '&' : '?'}body=${encodeURIComponent(text)}`;
 }
 
-async function loadPendingCommunication() {
-  const el = document.getElementById('pending-comm-card');
-  if (!el) return;
+// Sending the distributor messages is part of closing a visit: if a submitted visit still
+// needs them, the visit page goes straight back to that screen.
+async function resumeUnsentCommunication() {
   try {
-    const visits = await apiGet('/visits/?communication=pending&limit=20');
-    el.innerHTML = visits.length ? `
-      <div class="card comm-pending-card">
-        <h3 style="margin:0 0 4px;">Comunicación pendiente</h3>
-        <p class="meta" style="margin:0 0 8px;">Visitas enviadas que aún necesitan la evidencia de los mensajes a vendedores.</p>
-        ${visits.map(v => `
-          <button type="button" class="comm-pending-row" onclick="openCommunication(${v.id})">
-            <span><b>${escapeHtml(v.store?.name || 'Tienda ' + v.store_id)}</b><br>
-              <span class="meta">${formatPrDate(v.start_time + 'Z', { dateStyle: 'medium' })}</span></span>
-            <span class="comm-pending-go">Continuar →</span>
-          </button>`).join('')}
-      </div>` : '';
+    const visits = await apiGet('/visits/?communication=pending&limit=1');
+    if (!visits.length) return false;
+    await openCommunication(visits[0].id);
+    toast('Termine de enviar los mensajes para cerrar esta visita.', 4000);
+    return true;
   } catch (err) {
-    el.innerHTML = '';
+    return false;
   }
 }
 
@@ -7418,7 +7424,7 @@ function renderCommunication() {
 
   el.innerHTML = `
     <div class="card comm-head">
-      <div class="skr-gate-step">${done ? 'Visita finalizada' : 'Último paso · Avisar a vendedores'}</div>
+      <div class="skr-gate-step">${done ? 'Visita finalizada' : 'Último paso · Avisar a distribuidores (requerido)'}</div>
       <h3 style="margin:4px 0;">${escapeHtml(d.store_name || '')}</h3>
       <p class="meta" style="margin:0 0 8px;">Toque WhatsApp o SMS: se abre con el mensaje escrito y usted elige el contacto del vendedor de cada distribuidor. Luego suba una captura de pantalla como evidencia.</p>
       <div class="skr-gate-progress" role="progressbar" aria-valuemin="0" aria-valuemax="${d.required}" aria-valuenow="${d.with_evidence}"
@@ -7462,8 +7468,8 @@ function renderCommunication() {
       ${done
         ? `<div class="comm-final">✓ Visita finalizada</div>
            <button type="button" class="btn btn-primary btn-block" onclick="loadVisitPage()">Volver al inicio</button>`
-        : `<button type="button" class="btn btn-outline btn-block" onclick="loadVisitPage()">Terminar después</button>
-           <p class="meta" style="text-align:center;margin:6px 0 0;">La visita queda en "Comunicación pendiente" hasta subir todas las evidencias.</p>`}
+        : `<p class="comm-required">Para cerrar la visita, envíe todos los mensajes y suba la captura de cada uno.
+             No podrá iniciar otra visita hasta terminar.</p>`}
     </div>`;
 }
 
@@ -7515,9 +7521,80 @@ function pickCommEvidence(messageId) {
       const wasDone = commState.data.status === 'done';
       commState.data = await api(`/visits/${commState.visitId}/communication/${messageId}/evidence`, { method: 'POST', body: formData });
       renderCommunication();
-      toast(!wasDone && commState.data.status === 'done' ? '¡Visita finalizada!' : 'Evidencia guardada', 3500);
+      const finished = !wasDone && commState.data.status === 'done';
+      toast(finished ? '¡Visita finalizada! Registre la respuesta del distribuidor en "Pendiente".' : 'Evidencia guardada', 4000);
+      if (finished) refreshPendientesBadge();
     } catch (err) {
       toast('Error subiendo evidencia: ' + err.message, 4500);
+    }
+  };
+  input.click();
+}
+
+
+// ══════════════════════════════════════════════════════════════════════════
+// ═══ PENDIENTE: follow-ups (distributor replies) ═════════════════════════
+// ══════════════════════════════════════════════════════════════════════════
+
+async function refreshPendientesBadge(count = null) {
+  const badge = document.getElementById('pendientes-badge');
+  if (!badge) return;
+  try {
+    if (count === null) count = (await apiGet('/follow-ups/')).pending.length;
+    badge.textContent = count;
+    badge.hidden = count === 0;
+  } catch (err) { /* badge is optional */ }
+}
+
+async function loadPendientesPage() {
+  const el = document.getElementById('pendientes-list');
+  try {
+    const data = await apiGet('/follow-ups/');
+    refreshPendientesBadge(data.pending.length);
+    const card = (f, done) => `
+      <section class="card followup ${done ? 'is-done' : ''}">
+        <div class="comm-seller-head">
+          <div>
+            <div class="comm-seller-name">${escapeHtml(f.distributor || '')}</div>
+            <div class="meta">${escapeHtml(f.store_name || '')} · visita ${formatPrDate(f.visit_date, { dateStyle: 'medium' })}</div>
+          </div>
+          <span class="comm-badge ${done ? 'is-done' : ''}">${done ? '✓ Respuesta' : 'Esperando respuesta'}</span>
+        </div>
+        <div class="comm-summary">${f.sku_count} SKU${f.sku_count === 1 ? '' : 's'} · <b>${f.total_cajas} cajas para ordenar</b>
+          <span class="meta"> · enviado ${formatPrDate(f.sent_at, { dateStyle: 'short', timeStyle: 'short' })}</span></div>
+        <details class="comm-preview"><summary>Ver mensaje enviado</summary><pre>${escapeHtml(f.message_text || '')}</pre></details>
+        <div class="comm-evidence">
+          ${done
+            ? `<button type="button" class="gnd-photo" onclick="openPhotoViewer('${escapeHtml(f.response_url)}', 'Respuesta · ${escapeHtml(f.distributor || '')}')"><img src="${escapeHtml(f.response_url)}" alt="Respuesta"><span>Respuesta</span></button>
+               <span class="meta">Respuesta registrada ${formatPrDate(f.response_at, { dateStyle: 'short', timeStyle: 'short' })}</span>`
+            : `<button type="button" class="btn btn-primary comm-upload" onclick="pickFollowupResponse(${f.visit_id}, ${f.message_id})">📎 Subir captura de la respuesta</button>`}
+        </div>
+      </section>`;
+    el.innerHTML = (data.pending.length
+      ? data.pending.map(f => card(f, false)).join('')
+      : '<div class="card"><p class="meta" style="margin:0;">No hay respuestas pendientes. 🎉</p></div>')
+      + (data.done.length ? `<h3 class="followup-done-title">Completadas recientemente</h3>${data.done.map(f => card(f, true)).join('')}` : '');
+  } catch (err) {
+    el.innerHTML = `<p class="meta">No se pudo cargar: ${escapeHtml(err.message)}</p>`;
+  }
+}
+
+// The reply is a screenshot, so the photo library is allowed.
+function pickFollowupResponse(visitId, messageId) {
+  const input = document.getElementById('followup-input');
+  input.value = '';
+  input.onchange = async () => {
+    const file = input.files[0];
+    if (!file) return;
+    toast('Subiendo respuesta…');
+    const formData = new FormData();
+    formData.append('file', file);
+    try {
+      await api(`/visits/${visitId}/communication/${messageId}/response`, { method: 'POST', body: formData });
+      toast('Respuesta registrada');
+      loadPendientesPage();
+    } catch (err) {
+      toast('Error subiendo respuesta: ' + err.message, 4500);
     }
   };
   input.click();

@@ -4661,3 +4661,14 @@ button.skr-pair-photo { width: 100%; padding: 0; border: none; cursor: pointer; 
 .comm-detail-main { flex: 1; min-width: 0; }
 .comm-detail-row.is-unassigned { display: block; color: #A8400F; }
 .detalle-pending { color: #A8400F; font-weight: 700; }
+
+/* Pendiente tab + required messages */
+.nav-badge {
+  display: inline-block; min-width: 18px; height: 18px; margin-left: 6px; padding: 0 5px; border-radius: 999px;
+  background: #C4612C; color: #fff; font-size: 11px; font-weight: 800; line-height: 18px; text-align: center; vertical-align: middle;
+}
+.nav-badge[hidden] { display: none; }
+.comm-required { margin: 0; padding: 12px 14px; border-radius: 10px; background: #FFF4EC; color: #A8400F; font-size: 14px; font-weight: 600; text-align: center; }
+.followup { display: flex; flex-direction: column; gap: 10px; }
+.followup.is-done { border: 1px solid #7CB87A; }
+.followup-done-title { margin: 20px 0 10px; font-size: 15px; color: var(--text-secondary); }

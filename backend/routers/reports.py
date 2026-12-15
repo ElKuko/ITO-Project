@@ -345,6 +345,13 @@ def get_cajas_records(
                 VisitSKUCountEvent.visit_id.in_(visit_ids), VisitSKUCountEvent.after_submission == True)
         }
 
+    from ..models import SellerMessage
+    reply_by_sku = {}  # (visit_id, sku_id) -> (sent_at, response_at)
+    if visit_ids:
+        for m in db.query(SellerMessage).filter(SellerMessage.visit_id.in_(visit_ids), SellerMessage.seller_id != None):
+            for item in __import__("json").loads(m.items):
+                reply_by_sku[(m.visit_id, item["sku_id"])] = (m.seller_name, m.evidence_at, m.response_at)
+
     pair_cache = {}
 
     def pair_of(visit_id, segment, sku_id):
@@ -390,6 +397,9 @@ def get_cajas_records(
             "visit_submitted_at": iso(v.end_time),
             "minutes_in_store": minutes,
             "communication_status": v.communication_status,
+            "distributor": reply_by_sku.get((v.id, a.sku_id), (None,))[0],
+            "message_sent_at": iso(reply_by_sku.get((v.id, a.sku_id), (None, None))[1]),
+            "distributor_response_at": iso(reply_by_sku.get((v.id, a.sku_id), (None, None, None))[2]),
             "visit_notes": v.notes,
         })
     if format != "csv":

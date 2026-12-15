@@ -49,6 +49,17 @@ def foto_despues(visit, headers, group_id, kind="despues", expect=200, **extra):
     return r.json()
 
 
+def send_all_messages(visit, headers):
+    """Upload the "sent" evidence for every distributor message of a submitted visit."""
+    comm = client.get(f"/api/visits/{visit}/communication", headers=headers).json()
+    for m in comm["messages"]:
+        if m["seller_id"] is not None and not m["evidence_url"]:
+            r = client.post(f"/api/visits/{visit}/communication/{m['id']}/evidence", headers=headers,
+                            files={"file": ("captura.png", PNG, "image/png")})
+            assert r.status_code == 200, r.text
+    return client.get(f"/api/visits/{visit}/communication", headers=headers).json()
+
+
 def approve_skus(store_id):
     """Approve 2 Produce and 2 Provisiones SKUs; Congelados gets none."""
     db = SessionLocal()
@@ -158,6 +169,11 @@ def test_cajas_workflow():
 
     # Submission is idempotent
     first = client.put(f"/api/visits/{visit}/complete", json={"notes": "ok"}, headers=merch)
+    # This visit has cajas para ordenar: sending the distributor messages is required before another visit
+    assert first.json()["communication_status"] == "pending"
+    r = client.post("/api/visits/start", json={"store_id": store_id}, headers=merch)
+    assert r.status_code == 400 and "Primero envíe los mensajes" in r.json()["detail"]
+    send_all_messages(visit, merch)
     again = client.put(f"/api/visits/{visit}/complete", json={"notes": "dup"}, headers=merch)
     assert first.status_code == again.status_code == 200
     assert again.json()["notes"] == "ok" and again.json()["end_time"] == first.json()["end_time"]
@@ -328,6 +344,25 @@ def test_seller_communication():
     after = up(mendez["id"]).json()
     assert after["status"] == "done" and after["finalized_at"]
     assert visit not in [v["id"] for v in client.get("/api/visits/?communication=pending", headers=merch).json()]
+
+    # Follow-up ("Pendiente"): each sent message waits for evidence of the distributor's reply
+    fu = client.get("/api/follow-ups/", headers=merch).json()
+    mine = [f for f in fu["pending"] if f["visit_id"] == visit]
+    assert sorted(f["distributor"] for f in mine) == ["Ballester", "Méndez y Compañía"]
+    assert all(f["sent_at"] and f["evidence_url"] for f in mine)
+    r = client.post(f"/api/visits/{visit}/communication/{ballester['id']}/response", headers=merch,
+                    files={"file": ("respuesta.png", PNG, "image/png")})
+    assert r.status_code == 200
+    fu = client.get("/api/follow-ups/", headers=merch).json()
+    assert [f["distributor"] for f in fu["pending"] if f["visit_id"] == visit] == ["Méndez y Compañía"]
+    assert any(f["message_id"] == ballester["id"] and f["response_url"] for f in fu["done"])
+    rows = client.get(f"/api/reports/cajas/records?store_id={stores[0][0]}", headers=admin).json()
+    by_sku = {r["sku_id"]: r for r in rows}
+    assert by_sku[refrig[0]]["distributor"] == "Ballester" and by_sku[refrig[0]]["distributor_response_at"]
+    assert by_sku[secos[0]]["message_sent_at"] and by_sku[secos[0]]["distributor_response_at"] is None
+    # Another merchandiser doesn't see these follow-ups
+    other = login("merch2", "merch123")
+    assert all(f["visit_id"] != visit for f in client.get("/api/follow-ups/", headers=other).json()["pending"])
 
     # Nothing to order: no messages, finalized right away
     visit2, done2 = _complete_visit(merch, stores[1][0], {"produce": {refrig[0]: (3, 0), refrig[1]: (0, 0)}})
