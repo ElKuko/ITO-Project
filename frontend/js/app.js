@@ -478,6 +478,8 @@ function showStep(stepNum) {
   const notesEl = document.getElementById('visit-notes');
   if (notesEl) notesEl.disabled = !!visitState.readOnly;
   document.getElementById('visit-readonly-banner').hidden = !visitState.readOnly || stepNum === 0;
+  const versionEl = document.getElementById('app-version');
+  if (versionEl) versionEl.hidden = stepNum !== 0;
   renderWizardNav();
 
 }
@@ -6586,4 +6588,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const el = document.getElementById(id);
     if (el) obs.observe(el, { attributes: true, attributeFilter: ['disabled', 'class'] });
   });
+});
+
+
+// Version shown on the start screen, taken from the script URL (?v=…), so it's easy to
+// check that a phone is running the latest code.
+document.addEventListener('DOMContentLoaded', () => {
+  const src = document.querySelector('script[src*="/js/app.js"]')?.getAttribute('src') || '';
+  const version = (src.split('v=')[1] || '').trim();
+  const el = document.getElementById('app-version');
+  if (el && version) el.textContent = `Versión ${version}`;
 });
