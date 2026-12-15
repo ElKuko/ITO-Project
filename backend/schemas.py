@@ -233,6 +233,11 @@ class SkuReportSave(BaseModel):
     items: list[SkuReportItem] = []
 
 
+class EncargadoUpdate(BaseModel):
+    segment: str
+    encargado: Optional[str] = None
+
+
 class NoSeCompraUpdate(BaseModel):
     segment: str
     sku_id: int

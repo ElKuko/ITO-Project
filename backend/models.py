@@ -492,3 +492,15 @@ class ChatReadMarker(Base):
     route_id = Column(Integer, ForeignKey("routes.id"), nullable=False)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     last_read_message_id = Column(Integer, nullable=False, default=0)
+
+
+class VisitSection(Base):
+    """Per-section answers of a visit (e.g. who is in charge of the area)."""
+    __tablename__ = "visit_sections"
+    __table_args__ = (UniqueConstraint("visit_id", "segment", name="uq_visit_section"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    visit_id = Column(Integer, ForeignKey("store_visits.id"), nullable=False, index=True)
+    segment = Column(String(30), nullable=False)  # produce | provisiones | congelados
+    encargado = Column(String(120), nullable=True)  # "¿Quién es el encargado del área?"
+    updated_at = Column(DateTime, nullable=True)

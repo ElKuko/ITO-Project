@@ -385,6 +385,10 @@ def get_cajas_records(
             for item in __import__("json").loads(m.items):
                 reply_by_sku[(m.visit_id, item["sku_id"])] = (m.seller_name, m.evidence_at, m.response_at)
 
+    from ..models import VisitSection
+    encargados = {(r.visit_id, r.segment): r.encargado for r in db.query(VisitSection).filter(
+        VisitSection.visit_id.in_(visit_ids))} if visit_ids else {}
+
     pair_cache = {}
 
     def pair_of(visit_id, segment, sku_id):
@@ -411,6 +415,7 @@ def get_cajas_records(
             "merchandiser_id": v.user_id,
             "merchandiser_name": v.user.full_name if v.user else None,
             "section_id": a.segment,
+            "encargado_area": encargados.get((v.id, a.segment)),
             "sku_id": a.sku_id,
             "sku_code": a.sku_code,
             "sku_name": a.sku_name or (a.sku.name if a.sku else None),

@@ -60,6 +60,12 @@ def send_all_messages(visit, headers):
     return client.get(f"/api/visits/{visit}/communication", headers=headers).json()
 
 
+def set_encargado(visit, headers, segment, name="Pedro (gerente de turno)"):
+    r = client.put(f"/api/visits/{visit}/sku-report/encargado", headers=headers, json={"segment": segment, "encargado": name})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
 def approve_skus(store_id):
     """Approve 2 Produce and 2 Provisiones SKUs; Congelados gets none."""
     db = SessionLocal()
@@ -159,7 +165,15 @@ def test_cajas_workflow():
 
     pair2 = foto_despues(visit, merch, pair2["group_id"])
     assert "foto_no_reciente" in pair2["flags"]
+    # Every SKU done, but "¿Quién es el encargado del área?" is still unanswered
+    assert status() == {"produce": "en_progreso", "provisiones": "en_progreso", "congelados": "no_aplica"}
+    r = client.put(f"/api/visits/{visit}/complete", json={}, headers=merch)
+    assert r.status_code == 400 and "encargado" in r.json()["detail"]
+    assert set_encargado(visit, merch, "produce", "  ")["status"] == "en_progreso"  # blank doesn't count
+    assert set_encargado(visit, merch, "produce")["encargado"] == "Pedro (gerente de turno)"
+    set_encargado(visit, merch, "provisiones", "Ana")
     assert status() == {"produce": "completado", "provisiones": "completado", "congelados": "no_aplica"}
+    assert client.get(f"/api/visits/{visit}/sku-report?segment=provisiones", headers=merch).json()["encargado"] == "Ana"
     pairs = client.get(f"/api/visits/{visit}/sku-report?segment=produce", headers=merch).json()["pairs"]
     assert len(pairs) == 1 and pairs[0]["antes"] and pairs[0]["despues"]
     # SKU photos can't bypass the pair rules through the generic upload
@@ -281,7 +295,8 @@ def test_no_se_compra_completes_without_photos_or_counts():
         r = client.put(f"/api/visits/{visit}/sku-report/no-se-compra", headers=merch,
                        json={"segment": "produce", "sku_id": sku_id, "no_se_compra": True})
         assert r.status_code == 200
-    assert r.json()["status"] == "completado"
+    assert r.json()["status"] == "en_progreso"  # needs the encargado del área
+    assert set_encargado(visit, merch, "produce")["status"] == "completado"
     assert client.put(f"/api/visits/{visit}/complete", json={}, headers=merch).status_code == 200
 
     rows = [r for r in client.get(f"/api/reports/cajas/records?store_id={store_id}", headers=admin).json()]
@@ -310,6 +325,7 @@ def _complete_visit(merch, store_id, counts_by_segment):
             {"sku_id": k, "cajas_puestas": p, "cajas_faltaron": f} for k, (p, f) in counts.items()]})
         assert r.status_code == 200, r.text
         foto_despues(visit, merch, pair["group_id"])
+        set_encargado(visit, merch, segment)
     r = client.put(f"/api/visits/{visit}/complete", json={}, headers=merch)
     assert r.status_code == 200, r.text
     return visit, r.json()

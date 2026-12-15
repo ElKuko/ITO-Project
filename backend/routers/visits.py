@@ -21,11 +21,12 @@ from sqlalchemy import func
 
 from ..database import get_db
 from ..models import (
-    StoreVisit, VisitSKUAction, VisitSKUCountEvent, VisitPhoto, PhotoSKULink, Store, SKU, StoreSKUApproval, User
+    StoreVisit, VisitSKUAction, VisitSKUCountEvent, VisitPhoto, PhotoSKULink, Store, SKU, StoreSKUApproval, User,
+    VisitSection,
 )
 from ..schemas import (
     StoreVisitOut, VisitPhotoOut, VisitStartRequest, VisitStartResponse,
-    VisitCompleteRequest, VisitConditionChecks, SKUOut, SkuReportSave, VisitNotesUpdate, PhotoPairSkus, NoSeCompraUpdate
+    VisitCompleteRequest, VisitConditionChecks, SKUOut, SkuReportSave, VisitNotesUpdate, PhotoPairSkus, NoSeCompraUpdate, EncargadoUpdate
 )
 from ..auth import get_current_user
 from ..quarters import effective_quarter
@@ -469,18 +470,29 @@ def _segment_gate(db: Session, visit: StoreVisit, segment: str):
     return sku_ids, actions, pairs, unclassified
 
 
+def _encargado(db: Session, visit_id: int, segment: str):
+    row = db.query(VisitSection).filter_by(visit_id=visit_id, segment=segment).first()
+    return row.encargado if row and row.encargado else None
+
+
 def _segment_summary(db: Session, visit: StoreVisit, segment: str) -> dict:
     """A SKU is complete when it's marked "no se compra", or when its counts are entered
-    and it belongs to a góndola that has both its foto antes and foto después."""
+    and it belongs to a góndola that has both its foto antes and foto después. The section
+    is complete when all its SKUs are and "¿Quién es el encargado del área?" is answered."""
     sku_ids, actions, pairs, unclassified = _segment_gate(db, visit, segment)
+    encargado = _encargado(db, visit.id, segment)
     registered = [actions[i] for i in sku_ids if _is_registered(actions.get(i))]
     not_bought = [i for i in sku_ids if _is_not_bought(actions.get(i))]
     in_pair = {i for p in pairs for i in p["sku_ids"]} & set(sku_ids)
     with_after = {i for p in pairs if p["despues"] for i in p["sku_ids"]} & set(sku_ids)
     complete = [a for a in registered if a.sku_id in with_after] + not_bought
+    status = _segment_state(len(sku_ids), len(registered), len(complete), bool(registered or pairs or not_bought))
+    if status == "completado" and not encargado:
+        status = "en_progreso"
     return {
         "segment": segment,
-        "status": _segment_state(len(sku_ids), len(registered), len(complete), bool(registered or pairs or not_bought)),
+        "status": status,
+        "encargado": encargado,
         "skus_total": len(sku_ids),
         "skus_pending_photo": len(unclassified),  # > 0: still in the "fotos antes" gate
         "skus_no_se_compra": len(not_bought),
@@ -529,6 +541,7 @@ def get_sku_report(
 
     return {
         "segment": segment,
+        "encargado": _encargado(db, visit_id, segment),
         "editable": not _is_submitted(visit) or current_user.role == "admin",
         "skus": [{**s, **counts(s["id"])} for s in skus],
         "pairs": [_pair_out(p) for p in _segment_pairs(db, visit_id, segment)],
@@ -873,6 +886,28 @@ def delete_photo_pair(
     return {"detail": "Par eliminado"}
 
 
+@router.put("/{visit_id}/sku-report/encargado")
+def set_encargado(
+    visit_id: int,
+    req: EncargadoUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Answer "¿Quién es el encargado del área?" for a section of the visit (required to complete it)."""
+    _check_segment(req.segment)
+    visit = _get_own_visit(db, visit_id, current_user)
+    if _is_submitted(visit) and current_user.role != "admin":
+        raise HTTPException(status_code=400, detail="La visita ya fue enviada")
+    row = db.query(VisitSection).filter_by(visit_id=visit.id, segment=req.segment).first()
+    if row is None:
+        row = VisitSection(visit_id=visit.id, segment=req.segment)
+        db.add(row)
+    row.encargado = (req.encargado or "").strip()[:120] or None
+    row.updated_at = datetime.utcnow()
+    db.commit()
+    return _segment_summary(db, visit, req.segment)
+
+
 @router.put("/{visit_id}/sku-report/no-se-compra")
 def set_no_se_compra(
     visit_id: int,
@@ -997,6 +1032,7 @@ async def complete_visit(
     if incomplete:
         detail = "; ".join(
             f"{s['segment'].capitalize()}: {s['skus_total'] - s['skus_complete']} SKU(s) sin completar"
+            if s["skus_complete"] < s["skus_total"] else f"{s['segment'].capitalize()}: falta el encargado del área"
             for s in incomplete
         )
         raise HTTPException(status_code=400, detail=f"Faltan secciones por completar — {detail}")

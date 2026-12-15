@@ -1190,6 +1190,7 @@ function renderCajasSummary(reports, summaries) {
     return `
       <div class="cajas-section">
         <div class="cajas-section-head"><strong>${SEGMENT_LABELS_NEW[s.segment]}</strong><span>${s.skus_reported} de ${s.skus_total} SKUs${s.skus_no_se_compra ? ` · ${s.skus_no_se_compra} no se compra${s.skus_no_se_compra === 1 ? '' : 'n'}` : ''}</span></div>
+        <div class="cajas-encargado">Encargado del área: <b>${s.encargado ? escapeHtml(s.encargado) : '—'}</b></div>
         <table class="cajas-table">
           <thead><tr><th scope="col">SKU</th><th scope="col" class="num">Puestas</th><th scope="col" class="num">Para ordenar</th></tr></thead>
           <tbody>${rows}</tbody>
@@ -2825,6 +2826,7 @@ function downloadDetalleCsv() {
     ['Mensaje enviado', r => { const p = prParts(r.message_sent_at); return p.date ? `${p.date} ${p.time}` : ''; }],
     ['Respuesta del distribuidor', r => { const p = prParts(r.distributor_response_at); return p.date ? `${p.date} ${p.time}` : (r.message_sent_at ? 'Pendiente' : ''); }],
     ['Sección', r => SEGMENT_LABELS_NEW[r.section_id] || r.section_id],
+    ['Encargado del área', r => r.encargado_area || ''],
     ['Código SKU', r => r.sku_code], ['SKU', r => r.sku_name],
     ['No se compra', r => (r.no_se_compra ? 'Sí' : 'No')],
     ['Cajas puestas', r => r.cajas_puestas ?? ''], ['Cajas para ordenar', r => r.cajas_faltaron ?? ''],
@@ -4236,6 +4238,7 @@ async function switchSegment(segment) {
 async function exitSegment() {
   try {
     await saveSkuReports();
+    await saveEncargado();
   } catch (err) {
     toast('Error guardando el reporte: ' + err.message);
   }
@@ -5472,6 +5475,7 @@ async function loadSkuReport(segment, visitId = visitState.visitId) {
     editable: data.editable,
     counts: Object.fromEntries(data.skus.map(s => [s.id, { p: s.cajas_puestas, f: s.cajas_faltaron }])),
     notBought: new Set(data.skus.filter(s => s.no_se_compra).map(s => s.id)),
+    encargado: data.encargado || '',
     pairs: data.pairs,
     dirty: false,
   };
@@ -5591,6 +5595,14 @@ function setSaveWarning(err) {
 async function completarSeccion(btn) {
   const report = currentSkuReport();
   if (!report) return;
+  if (!(report.encargado || '').trim()) {
+    const input = document.getElementById('encargado-input');
+    toast('Escriba quién es el encargado del área para completar la sección.', 4000);
+    document.getElementById('skr-encargado').classList.add('is-missing');
+    input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    input.focus();
+    return;
+  }
   const pendingSkus = report.skus.filter(s => !isSkuComplete(report, s.id));
   const pending = pendingSkus.length;
   if (pending > 0) {
@@ -5611,6 +5623,7 @@ async function completarSeccion(btn) {
   try {
     report.dirty = true;
     await saveSkuReports();
+    await saveEncargado();
     toast(`${SEGMENT_LABELS_NEW[workflowState.currentSegment]} completado ✓`);
     workflowState.currentSegment = null;
     showStep(2);
@@ -5655,8 +5668,6 @@ function renderSkuReport() {
   const nComplete = report.skus.filter(s => isSkuComplete(report, s.id)).length;
   const nPending = report.skus.length - nComplete;
 
-  document.getElementById('skr-tot-p').textContent = totP;
-  document.getElementById('skr-tot-f').textContent = totF;
   document.getElementById('skr-n-all').textContent = report.skus.length;
   document.getElementById('skr-n-missing').textContent = nMissing;
   document.getElementById('skr-n-pending').textContent = nPending;
@@ -5682,6 +5693,7 @@ function renderSkuReport() {
   // Gate: until every SKU has a foto antes or "No se compra", show only the photo step.
   const pendingPhoto = unclassifiedSkus(report);
   skuReport.gated = pendingPhoto.length > 0;
+  renderEncargadoField(report);
   renderPhotoPairs(report);
   document.querySelector('.skr').classList.toggle('is-gated', skuReport.gated);
   renderPhotoGate(report, pendingPhoto);
@@ -5789,6 +5801,44 @@ function renderGondola(pair, report, visibleIds) {
     </section>`;
 }
 
+// "¿Quién es el encargado del área?" — one per section, required to complete it.
+let encargadoTimer = null;
+
+function renderEncargadoField(report) {
+  const box = document.getElementById('skr-encargado');
+  const input = document.getElementById('encargado-input');
+  box.hidden = skuReport.gated || !report.skus.length;
+  if (document.activeElement !== input) input.value = report.encargado || '';
+  input.disabled = !!visitState.readOnly;
+  box.classList.toggle('is-done', !!(report.encargado || '').trim());
+}
+
+function onEncargadoInput(value) {
+  const report = currentSkuReport();
+  if (!report) return;
+  report.encargado = value;
+  report.encargadoDirty = true;
+  document.getElementById('skr-encargado').classList.toggle('is-done', !!value.trim());
+  if (value.trim()) document.getElementById('skr-encargado').classList.remove('is-missing');
+  clearTimeout(encargadoTimer);
+  encargadoTimer = setTimeout(() => saveEncargado().catch(() => {}), 800);
+}
+
+async function saveEncargado() {
+  clearTimeout(encargadoTimer);
+  const report = currentSkuReport();
+  const segment = workflowState.currentSegment;
+  if (!report || !report.encargadoDirty || visitState.readOnly) return;
+  report.encargadoDirty = false;
+  try {
+    await apiPut(`/visits/${visitState.visitId}/sku-report/encargado`, { segment, encargado: report.encargado });
+  } catch (err) {
+    report.encargadoDirty = true;
+    setSaveWarning(err);
+    throw err;
+  }
+}
+
 function renderSkuCard(sku, report) {
   const c = report.counts[sku.id];
   const name = escapeHtml(sku.name);
@@ -5831,8 +5881,7 @@ function renderSkuCard(sku, report) {
         <div class="skr-card-id">
           <div class="skr-code">SKU ${escapeHtml(skuCode(sku))}</div>
           <div class="skr-name">${name}</div>
-          ${pack ? `<div class="skr-pack">${pack}</div>` : ''}
-          ${registered ? '' : '<div class="skr-pending-label">Falta registrar cajas</div>'}
+
         </div>
         ${status}
       </div>

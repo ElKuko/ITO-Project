@@ -10,7 +10,7 @@
   <title>Ito Merchandising</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="/css/style.css?v=20261216b">
+  <link rel="stylesheet" href="/css/style.css?v=20261216e">
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
 </head>
@@ -193,25 +193,6 @@
                 <input type="search" id="skr-search-input" placeholder="Buscar por nombre o código" autocomplete="off" oninput="onSkuSearch(this.value)">
               </div>
 
-              <div class="skr-totals">
-                <div class="skr-total skr-total-p">
-                  <div class="skr-total-label">
-                    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5 9 5 9-5z"></path><path d="M3 8v8l9 5 9-5V8"></path></svg>
-                    Cajas puestas
-                  </div>
-                  <div class="skr-total-num" id="skr-tot-p">0</div>
-                  <div class="skr-total-hint">De inventario a góndola</div>
-                </div>
-                <div class="skr-total skr-total-f">
-                  <div class="skr-total-label">
-                    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4"></path><path d="M12 17h.01"></path><path d="M10.3 3.9L2.4 18a2 2 0 001.7 3h15.8a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"></path></svg>
-                    Cajas para ordenar
-                  </div>
-                  <div class="skr-total-num" id="skr-tot-f">0</div>
-                  <div class="skr-total-hint">Cabían, sin inventario</div>
-                </div>
-              </div>
-
               <div class="skr-chips" role="group" aria-label="Filtrar SKUs">
                 <button class="skr-chip" id="skr-chip-all" aria-pressed="true" onclick="setSkuFilter('all')">Todos (<span id="skr-n-all">0</span>)</button>
                 <button class="skr-chip" id="skr-chip-pending" aria-pressed="false" onclick="setSkuFilter('pending')">Pendientes (<span id="skr-n-pending">0</span>)</button>
@@ -221,6 +202,12 @@
 
             <div class="skr-gate" id="skr-gate"></div>
             <div class="skr-list" id="skr-list"></div>
+            <section class="skr-encargado" id="skr-encargado" hidden>
+              <label for="encargado-input">¿Quién es el encargado del área? <span class="req" aria-hidden="true">*</span></label>
+              <input type="text" id="encargado-input" maxlength="120" placeholder="Nombre del encargado" autocomplete="off"
+                aria-required="true" oninput="onEncargadoInput(this.value)" onblur="saveEncargado()">
+              <p class="skr-encargado-hint" id="encargado-hint">Requerido para completar la sección.</p>
+            </section>
             <div class="skr-pairs" id="skr-pairs"></div>
 
             <footer class="skr-footer">
@@ -942,8 +929,8 @@
     </div>
   </div>
 
-  <script src="/js/api.js?v=20261216b"></script>
-  <script src="/js/app.js?v=20261216b"></script>
+  <script src="/js/api.js?v=20261216e"></script>
+  <script src="/js/app.js?v=20261216e"></script>
   <script>
     // Register service worker for PWA
     if ('serviceWorker' in navigator) {
