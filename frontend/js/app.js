@@ -477,7 +477,11 @@ function showStep(stepNum) {
   document.getElementById('page-visit').classList.toggle('is-readonly', !!visitState.readOnly);
   const notesEl = document.getElementById('visit-notes');
   if (notesEl) notesEl.disabled = !!visitState.readOnly;
-  document.getElementById('visit-readonly-banner').hidden = !visitState.readOnly || stepNum === 0;
+  const banner = document.getElementById('visit-readonly-banner');
+  banner.hidden = !visitState.readOnly || stepNum === 0;
+  banner.textContent = commState.data?.status === 'pending'
+    ? 'Solo lectura · ya se enviaron mensajes al distribuidor con estas cantidades'
+    : 'Visita finalizada · solo lectura';
   const versionEl = document.getElementById('app-version');
   if (versionEl) versionEl.hidden = stepNum !== 0;
   renderWizardNav();
@@ -6541,14 +6545,34 @@ function wizardButtons() {
       };
     case 6: {
       const done = ['done', 'none'].includes(commState.data?.status);
+      // Nothing sent yet → going back reopens the visit for corrections; otherwise review it read-only.
+      const editable = commState.data?.status === 'pending' && commState.data.with_evidence === 0;
       return {
-        back: { go: () => showStep(5) },
+        back: { go: () => (editable ? reopenVisitForEdit() : showStep(5)) },
         next: { label: done ? 'Terminar ✓' : 'Siguiente →', enabled: done, go: () => loadVisitPage() },
       };
     }
     default:
       return { back: null, next: null };
   }
+}
+
+async function reopenVisitForEdit() {
+  if (!confirm('¿Volver a editar la visita?\n\nPodrá cambiar cajas y fotos. Al enviarla de nuevo se generarán los mensajes con las cantidades corregidas.')) return;
+  try {
+    await apiPost(`/visits/${visitState.visitId}/reopen`, {});
+  } catch (err) {
+    toast('No se pudo abrir la visita para editar: ' + err.message, 5000);
+    return;
+  }
+  visitState.readOnly = false;
+  resetWorkflowState();  // reload the sections as editable
+  commState = { visitId: null, data: null, evidenceFor: null };
+  const step1Next = document.getElementById('btn-step1-next');
+  if (step1Next) step1Next.disabled = !visitState.photos.arrival;
+  saveVisitProgress();
+  showStep(5);
+  toast('Visita abierta para editar. Envíela de nuevo cuando termine.', 4000);
 }
 
 function renderWizardNav() {

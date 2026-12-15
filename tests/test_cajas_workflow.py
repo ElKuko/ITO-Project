@@ -176,9 +176,21 @@ def test_cajas_workflow():
     first = client.put(f"/api/visits/{visit}/complete", json={"notes": "ok"}, headers=merch)
     # This visit has cajas para ordenar: sending the distributor messages is required before another visit
     assert first.json()["communication_status"] == "pending"
+    # While no message has been sent the merchandiser can reopen it to make corrections
+    assert client.post(f"/api/visits/{visit}/reopen", headers=admin).status_code == 403
+    r = client.post(f"/api/visits/{visit}/reopen", headers=merch)
+    assert r.status_code == 200 and r.json()["status"] == "in_progress" and r.json()["communication_status"] is None
+    assert client.get(f"/api/visits/{visit}/communication", headers=merch).json()["messages"] == []
+    assert save("produce", [{"sku_id": p1, "cajas_puestas": 4, "cajas_faltaron": 2},
+                            {"sku_id": p2, "cajas_puestas": 0, "cajas_faltaron": 0}]).status_code == 200
+    first = client.put(f"/api/visits/{visit}/complete", json={"notes": "ok"}, headers=merch)
+    assert first.json()["status"] == "submitted" and first.json()["communication_status"] == "pending"
+    assert len(client.get(f"/api/visits/{visit}/communication", headers=merch).json()["messages"]) >= 1
     r = client.post("/api/visits/start", json={"store_id": store_id}, headers=merch)
     assert r.status_code == 400 and "Primero envíe los mensajes" in r.json()["detail"]
     send_all_messages(visit, merch)
+    r = client.post(f"/api/visits/{visit}/reopen", headers=merch)  # messages sent / finalized: locked
+    assert r.status_code == 400
     again = client.put(f"/api/visits/{visit}/complete", json={"notes": "dup"}, headers=merch)
     assert first.status_code == again.status_code == 200
     assert again.json()["notes"] == "ok" and again.json()["end_time"] == first.json()["end_time"]

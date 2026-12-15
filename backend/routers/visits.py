@@ -1105,6 +1105,34 @@ async def complete_visit(
     return completed_visit
 
 
+@router.post("/{visit_id}/reopen", response_model=StoreVisitOut)
+def reopen_visit(
+    visit_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Take a submitted visit back to "in progress" so its merchandiser can correct it.
+    Only while none of its distributor messages has been sent (no screenshot uploaded):
+    the messages are discarded and generated again when the visit is re-submitted."""
+    from ..models import SellerMessage
+    visit = _get_own_visit(db, visit_id, current_user)
+    if visit.user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Solo el mercaderista de la visita puede editarla")
+    if visit.status == "in_progress":
+        return _visit_query(db).filter(StoreVisit.id == visit.id).first()
+    if visit.communication_status != "pending":
+        raise HTTPException(status_code=400, detail="La visita ya fue finalizada y no se puede editar")
+    messages = db.query(SellerMessage).filter(SellerMessage.visit_id == visit.id).all()
+    if any(m.evidence_photo_id for m in messages):
+        raise HTTPException(status_code=400,
+                            detail="Ya se enviaron mensajes a los distribuidores con estas cantidades; la visita no se puede editar")
+    for m in messages:
+        db.delete(m)
+    visit.status, visit.communication_status, visit.end_time, visit.finalized_at = "in_progress", None, None, None
+    db.commit()
+    return _visit_query(db).filter(StoreVisit.id == visit.id).first()
+
+
 # ── Reprocess Photo CV ───────────────────────────────────────────────────
 
 @router.post("/{visit_id}/photos/{photo_id}/reprocess")
