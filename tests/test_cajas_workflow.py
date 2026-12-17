@@ -658,9 +658,9 @@ def test_ruta_centro_norte_and_alternating_tuesdays(monkeypatch):
         monkeypatch.setattr(rd, "pr_today", lambda: day)
         return client.get("/api/routes/my-route/today", headers=merch).json()
 
-    a = today_route(date(2026, 12, 22))   # Martes A (first A week)
-    b = today_route(date(2026, 12, 29))   # next Tuesday: B
-    a2 = today_route(date(2027, 1, 5))    # then A again
+    b = today_route(date(2026, 12, 22))   # 22 Dec 2026 is Martes B (confirmed by the business)
+    a = today_route(date(2026, 12, 29))   # next Tuesday: A
+    a2 = today_route(date(2027, 1, 12))   # alternates: 5 Jan B, 12 Jan A
     assert (a["day"], a["total_count"], a["stores"][0]["name"]) == ("Martes A", 16, "Selectos - Moca")
     assert (b["day"], b["total_count"], b["stores"][0]["name"]) == ("Martes B", 17, "Famcoop - Ciales")
     assert a2["day"] == "Martes A"
@@ -671,9 +671,9 @@ def test_ruta_centro_norte_and_alternating_tuesdays(monkeypatch):
     import backend.routers.route_map as rm
     monkeypatch.setattr(rm, "pr_today", lambda: date(2026, 12, 22))
     rid = next(r["id"] for r in client.get("/api/route-map/", headers=admin).json()["routes"] if r["name"] == "Centro/Norte")
-    assert client.put(f"/api/route-map/routes/{rid}/alt-week", headers=admin, json={"this_week": "B"}).json()["this_week"] == "B"
-    assert today_route(date(2026, 12, 22))["day"] == "Martes B"
-    client.put(f"/api/route-map/routes/{rid}/alt-week", headers=admin, json={"this_week": "A"})
+    assert client.put(f"/api/route-map/routes/{rid}/alt-week", headers=admin, json={"this_week": "A"}).json()["this_week"] == "A"
+    assert today_route(date(2026, 12, 22))["day"] == "Martes A"
+    client.put(f"/api/route-map/routes/{rid}/alt-week", headers=admin, json={"this_week": "B"})
 
     # The map accepts the alternating days
     stops = [s for s in client.get("/api/route-map/", headers=admin).json()["stops"] if s["route_id"] == rid]

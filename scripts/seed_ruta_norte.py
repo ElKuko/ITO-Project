@@ -25,7 +25,18 @@ CSV_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "rut
 ROUTE_NAME = "Centro/Norte"
 OLD_ROUTE_NAMES = ("Norte",)
 MERCHANDISER = {"username": "mrivera", "full_name": "Michael Rivera Román"}
-FIRST_A_WEEK = date(2026, 12, 21)  # Martes 22 de diciembre de 2026 = Martes A (changeable on Mapa)
+# Martes 22 de diciembre de 2026 = Martes B, so the week of Monday 28 is an "A" week (changeable on Mapa)
+FIRST_A_WEEK = date(2026, 12, 28)
+PREVIOUS_DEFAULT_A_WEEK = date(2026, 12, 21)  # first default, before the business confirmed 22 Dec is B
+
+
+def fix_alt_week(db):
+    """Databases that already got the first default (22 Dec = A) get the confirmed one, unless an
+    admin already chose the week on the Mapa."""
+    route = db.query(Route).filter(Route.name == ROUTE_NAME).first()
+    if route and route.alt_week_anchor in (None, PREVIOUS_DEFAULT_A_WEEK):
+        route.alt_week_anchor = FIRST_A_WEEK
+        db.commit()
 
 CHAINS = [
     ("econo", "Econo"), ("selectos", "Selectos"), ("supermax", "SuperMax"), ("walmart", "Walmart"),
