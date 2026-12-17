@@ -478,7 +478,7 @@ function showStep(stepNum) {
   });
 
   // Load step-specific data
-  if (stepNum === 2) updateSegmentStatuses();
+  if (stepNum === 2) { updateSegmentStatuses(); loadOfficeNotes(); }
   if (stepNum === 5) showVisitSummary();
   document.getElementById('page-visit').classList.toggle('is-readonly', !!visitState.readOnly);
   const notesEl = document.getElementById('visit-notes');
@@ -1805,6 +1805,7 @@ function updateImageTransform() {
 // ══════════════════════════════════════════════════════════════════════════
 
 async function loadDashboardPage() {
+  loadNotesAdmin();
   try {
     const regions = await apiGet('/dashboard/regions');
     const regionFilter = document.getElementById('filter-region');
@@ -2184,6 +2185,176 @@ async function downloadApprovalTemplate() {
   a.download = 'plantilla_skus_por_tienda.csv';
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// ── Notas de Oficina Central ───────────────────────────────────────────────
+// "17 de diciembre, 2026"
+function noteDate(iso) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('es-PR', { timeZone: PR_TIME_ZONE, day: 'numeric', month: 'long', year: 'numeric' })
+    .formatToParts(new Date(iso)).map(p => [p.type, p.value]));
+  return `${parts.day} de ${parts.month}, ${parts.year}`;
+}
+
+function noteByline(n) {
+  const when = n.published_at || n.created_at;
+  const edited = n.updated_at ? ` · editada ${noteDate(n.updated_at)}` : '';
+  return `${noteDate(when)} – Oficina Central${n.author ? ` · ${escapeHtml(n.author)}` : ''}${edited}`;
+}
+
+// Merchandiser: the store's published notes, read-only, under the three sections.
+async function loadOfficeNotes() {
+  const list = document.getElementById('office-notes-list');
+  const count = document.getElementById('office-notes-count');
+  if (!list || !visitState.storeId) return;
+  try {
+    const notes = (await apiGet(`/store-notes/?store_id=${visitState.storeId}`)).filter(n => n.status === 'publicada');
+    count.textContent = notes.length ? `(${notes.length})` : '';
+    list.innerHTML = notes.length
+      ? notes.map(n => `<article class="office-note"><p class="office-note-meta">${noteByline(n)}</p>
+          <p class="office-note-text">${escapeHtml(n.text)}</p></article>`).join('')
+      : '<p class="meta">No hay notas de Oficina Central para esta tienda.</p>';
+  } catch (err) {
+    list.innerHTML = '<p class="meta">No se pudieron cargar las notas. Revise su conexión.</p>';
+  }
+}
+
+// Admin dashboard: manage a store's notes.
+let notesAdmin = { storeId: null, stores: [], summary: {}, notes: [], editingId: null };
+
+async function loadNotesAdmin() {
+  try {
+    const [stores, summary] = await Promise.all([apiGet('/stores/'), apiGet('/store-notes/summary')]);
+    notesAdmin.stores = stores.sort((a, b) => a.name.localeCompare(b.name, 'es'));
+    notesAdmin.summary = summary;
+  } catch (err) {
+    document.getElementById('notes-with').innerHTML = `<p class="meta">No se pudieron cargar las notas: ${escapeHtml(err.message)}</p>`;
+    return;
+  }
+  renderNotesStoreSelect();
+  if (notesAdmin.storeId) await loadStoreNotes();
+}
+
+function notesCountLabel(sid) {
+  const s = notesAdmin.summary[sid];
+  if (!s) return '';
+  const parts = [s.publicadas && `${s.publicadas} publicada${s.publicadas === 1 ? '' : 's'}`,
+                 s.borradores && `${s.borradores} borrador${s.borradores === 1 ? '' : 'es'}`].filter(Boolean);
+  return parts.join(', ');
+}
+
+function renderNotesStoreSelect() {
+  const sel = document.getElementById('notes-store');
+  const withNotes = notesAdmin.stores.filter(s => notesAdmin.summary[s.id]);
+  const opt = s => `<option value="${s.id}" ${s.id === notesAdmin.storeId ? 'selected' : ''}>${escapeHtml(s.name)}${notesCountLabel(s.id) ? ` · ${notesCountLabel(s.id)}` : ''}</option>`;
+  sel.innerHTML = '<option value="">Seleccione una tienda…</option>' +
+    (withNotes.length ? `<optgroup label="Con notas">${withNotes.map(opt).join('')}</optgroup>` : '') +
+    `<optgroup label="Todas las tiendas">${notesAdmin.stores.filter(s => !notesAdmin.summary[s.id]).map(opt).join('')}</optgroup>`;
+  document.getElementById('notes-with').innerHTML = withNotes.length
+    ? `<p class="meta" style="margin:8px 0 4px;">Tiendas con notas activas:</p><div class="notes-chips">${withNotes.map(s =>
+        `<button type="button" class="notes-chip ${s.id === notesAdmin.storeId ? 'is-active' : ''}" onclick="selectNotesStore(${s.id})">${escapeHtml(s.name)} <span>${notesCountLabel(s.id)}</span></button>`).join('')}</div>`
+    : '<p class="meta" style="margin:8px 0 0;">Ninguna tienda tiene notas todavía.</p>';
+}
+
+async function selectNotesStore(value) {
+  notesAdmin.storeId = value ? parseInt(value, 10) : null;
+  notesAdmin.editingId = null;
+  document.getElementById('notes-store').value = value || '';
+  renderNotesStoreSelect();
+  document.getElementById('notes-panel').hidden = !notesAdmin.storeId;
+  if (notesAdmin.storeId) await loadStoreNotes();
+}
+
+async function loadStoreNotes() {
+  try {
+    notesAdmin.notes = await apiGet(`/store-notes/?store_id=${notesAdmin.storeId}`);
+  } catch (err) {
+    toast('Error cargando notas: ' + err.message);
+    return;
+  }
+  renderStoreNotes();
+}
+
+function renderStoreNotes() {
+  const el = document.getElementById('notes-list');
+  if (!notesAdmin.notes.length) {
+    el.innerHTML = '<p class="meta">Esta tienda no tiene notas.</p>';
+    return;
+  }
+  el.innerHTML = notesAdmin.notes.map(n => {
+    const draft = n.status === 'borrador';
+    const editing = notesAdmin.editingId === n.id;
+    return `<article class="note-item ${draft ? 'is-draft' : ''}">
+      <div class="note-head">
+        <span class="note-status ${draft ? 'is-draft' : ''}">${draft ? 'Borrador · no visible' : 'Publicada'}</span>
+        <span class="note-meta">${draft ? `Creada ${noteDate(n.created_at)}${n.author ? ' · ' + escapeHtml(n.author) : ''}` : noteByline(n)}</span>
+      </div>
+      ${editing
+        ? `<textarea id="note-edit-${n.id}" rows="3" maxlength="2000" aria-label="Editar nota">${escapeHtml(n.text)}</textarea>
+           <div class="notes-actions">
+             <button type="button" class="btn btn-primary btn-sm" onclick="saveStoreNote(${n.id}, false)">Guardar cambios</button>
+             ${draft ? `<button type="button" class="btn btn-outline btn-sm" onclick="saveStoreNote(${n.id}, true)">Guardar y publicar</button>` : ''}
+             <button type="button" class="btn btn-outline btn-sm" onclick="notesAdmin.editingId = null; renderStoreNotes()">Cancelar</button>
+           </div>`
+        : `<p class="note-text">${escapeHtml(n.text)}</p>
+           <div class="notes-actions">
+             ${draft ? `<button type="button" class="btn btn-primary btn-sm" onclick="publishStoreNote(${n.id})">Publicar</button>` : ''}
+             <button type="button" class="btn btn-outline btn-sm" onclick="notesAdmin.editingId = ${n.id}; renderStoreNotes()">Editar</button>
+             <button type="button" class="btn btn-outline btn-sm note-delete" onclick="deleteStoreNote(${n.id})">Borrar</button>
+           </div>`}
+    </article>`;
+  }).join('');
+  if (notesAdmin.editingId) document.getElementById(`note-edit-${notesAdmin.editingId}`)?.focus();
+}
+
+async function refreshNotesAfterChange(msg) {
+  toast(msg);
+  try { notesAdmin.summary = await apiGet('/store-notes/summary'); } catch (e) { /* counts only */ }
+  renderNotesStoreSelect();
+  await loadStoreNotes();
+}
+
+async function createStoreNote(publish) {
+  const box = document.getElementById('notes-new');
+  const text = box.value.trim();
+  if (!text) { toast('Escriba el mensaje.'); box.focus(); return; }
+  try {
+    await apiPost('/store-notes/', { store_id: notesAdmin.storeId, text, publish });
+    box.value = '';
+    await refreshNotesAfterChange(publish ? 'Nota publicada. El mercaderista la verá en su próxima visita.' : 'Borrador guardado (no visible para el mercaderista).');
+  } catch (err) {
+    toast('No se pudo guardar: ' + err.message, 4500);
+  }
+}
+
+async function saveStoreNote(id, publish) {
+  const text = document.getElementById(`note-edit-${id}`).value.trim();
+  if (!text) { toast('Escriba el mensaje.'); return; }
+  try {
+    await apiPut(`/store-notes/${id}`, { text, publish });
+    notesAdmin.editingId = null;
+    await refreshNotesAfterChange(publish ? 'Nota publicada' : 'Nota actualizada');
+  } catch (err) {
+    toast('No se pudo guardar: ' + err.message, 4500);
+  }
+}
+
+async function publishStoreNote(id) {
+  try {
+    await apiPost(`/store-notes/${id}/publish`, {});
+    await refreshNotesAfterChange('Nota publicada. El mercaderista la verá en su próxima visita.');
+  } catch (err) {
+    toast('No se pudo publicar: ' + err.message, 4500);
+  }
+}
+
+async function deleteStoreNote(id) {
+  if (!confirm('¿Borrar esta nota? El mercaderista ya no la verá.')) return;
+  try {
+    await apiDelete(`/store-notes/${id}`);
+    await refreshNotesAfterChange('Nota borrada');
+  } catch (err) {
+    toast('No se pudo borrar: ' + err.message, 4500);
+  }
 }
 
 // ══════════════════════════════════════════════════════════════════════════

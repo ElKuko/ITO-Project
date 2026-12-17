@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
-  <link rel="stylesheet" href="/css/style.css?v=20261217c">
+  <link rel="stylesheet" href="/css/style.css?v=20261217d">
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
 </head>
@@ -145,6 +145,11 @@
                 <div class="segment-status" id="segment-status-congelados">Pendiente</div>
               </button>
             </div>
+
+            <section class="office-notes" aria-labelledby="office-notes-title">
+              <h4 id="office-notes-title">Notas de Oficina Central <span class="office-notes-count" id="office-notes-count"></span></h4>
+              <div id="office-notes-list"><p class="meta">Cargando…</p></div>
+            </section>
 
             <div class="step-nav-buttons" style="margin-top:24px; display:flex; gap:8px;">
               <button class="btn btn-outline" onclick="prevStep()">← Volver</button>
@@ -405,6 +410,24 @@
             <div class="stat-label">📥 Visitas sin respuesta del distribuidor</div>
           </button>
         </div>
+
+        <!-- Notas de Oficina Central (per store) -->
+        <section class="card notes-admin" aria-labelledby="notes-admin-title">
+          <h3 id="notes-admin-title" style="margin:0;">Notas de Oficina Central</h3>
+          <p class="meta" style="margin:2px 0 12px;">Mensajes para una tienda. El mercaderista los ve en la pantalla Secciones de cada visita a esa tienda hasta que usted los borre.</p>
+          <label class="notes-store-label" for="notes-store">Tienda</label>
+          <select id="notes-store" onchange="selectNotesStore(this.value)"></select>
+          <div id="notes-with" class="notes-with"></div>
+          <div id="notes-panel" hidden>
+            <label class="notes-store-label" for="notes-new">Nuevo mensaje</label>
+            <textarea id="notes-new" rows="3" maxlength="2000" placeholder="Ej.: Favor de verificar con el gerente si ya se autorizó el espacio adicional para congelados."></textarea>
+            <div class="notes-actions">
+              <button type="button" class="btn btn-primary" onclick="createStoreNote(true)">Publicar</button>
+              <button type="button" class="btn btn-outline" onclick="createStoreNote(false)">Guardar borrador</button>
+            </div>
+            <div id="notes-list" class="notes-list" aria-live="polite"></div>
+          </div>
+        </section>
 
         <!-- By store -->
         <div class="card">
@@ -986,8 +1009,8 @@
   </div>
 
   <script src="/vendor/leaflet/leaflet.js"></script>
-  <script src="/js/api.js?v=20261217c"></script>
-  <script src="/js/app.js?v=20261217c"></script>
+  <script src="/js/api.js?v=20261217d"></script>
+  <script src="/js/app.js?v=20261217d"></script>
   <script>
     // Register service worker for PWA
     if ('serviceWorker' in navigator) {

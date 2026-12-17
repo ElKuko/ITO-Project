@@ -506,3 +506,25 @@ class VisitSection(Base):
     encargado_nombre = Column(String(60), nullable=True)
     encargado_apellido = Column(String(60), nullable=True)
     updated_at = Column(DateTime, nullable=True)
+
+
+class StoreNote(Base):
+    """A store-specific instruction from Central Office, shown to merchandisers on the
+    visit's Secciones screen while it's published. Drafts are only seen by admins;
+    deleting sets deleted_at (kept for history, never shown again)."""
+    __tablename__ = "store_notes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    store_id = Column(Integer, ForeignKey("stores.id"), nullable=False, index=True)
+    text = Column(Text, nullable=False)
+    author_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    published_at = Column(DateTime, nullable=True)  # null = borrador
+    updated_at = Column(DateTime, nullable=True)
+    updated_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    deleted_at = Column(DateTime, nullable=True)
+    deleted_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+
+    store = relationship("Store")
+    author = relationship("User", foreign_keys=[author_id])
+    editor = relationship("User", foreign_keys=[updated_by])

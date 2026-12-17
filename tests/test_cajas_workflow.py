@@ -585,3 +585,40 @@ def test_import_approvals_add_only():
 
     assert up(b"hola", False, name="x.pdf").status_code == 400
     db.close()
+
+
+def test_store_notes():
+    merch, admin = login("merch1", "merch123"), login("admin", "admin123")
+    db = SessionLocal()
+    sid = db.query(Store).filter(Store.is_active == True).order_by(Store.id).first().id
+    other = db.query(Store).filter(Store.is_active == True).order_by(Store.id.desc()).first().id
+    db.close()
+    lst = lambda h, s=sid: client.get(f"/api/store-notes/?store_id={s}", headers=h).json()
+
+    # Only admins create, edit, publish, delete
+    assert client.post("/api/store-notes/", headers=merch, json={"store_id": sid, "text": "x", "publish": True}).status_code == 403
+    assert client.post("/api/store-notes/", headers=admin, json={"store_id": sid, "text": "   ", "publish": True}).status_code == 400
+    a = client.post("/api/store-notes/", headers=admin, json={"store_id": sid, "text": "Verificar espacio para congelados", "publish": True}).json()
+    b = client.post("/api/store-notes/", headers=admin, json={"store_id": sid, "text": "Borrador interno", "publish": False}).json()
+    c = client.post("/api/store-notes/", headers=admin, json={"store_id": sid, "text": "Seguimiento Produce", "publish": True}).json()
+    assert a["status"] == "publicada" and a["author"] == "Carlos Rivera (President)" and a["published_at"].endswith("Z")
+    assert b["status"] == "borrador" and b["published_at"] is None
+
+    # Merchandiser: published only (several coexist), newest first, read-only; other stores unaffected
+    assert [n["id"] for n in lst(merch)] == [c["id"], a["id"]]
+    assert [n["id"] for n in lst(admin)] == [b["id"], c["id"], a["id"]]  # drafts first for admins
+    assert lst(merch, other) == []
+    assert client.put(f"/api/store-notes/{a['id']}", headers=merch, json={"text": "hack"}).status_code == 403
+    assert client.delete(f"/api/store-notes/{a['id']}", headers=merch).status_code == 403
+
+    # Edit keeps it published and records the edit; publishing a draft makes it visible
+    e = client.put(f"/api/store-notes/{a['id']}", headers=admin, json={"text": "Verificar espacio adicional para congelados"}).json()
+    assert e["status"] == "publicada" and e["updated_at"] and e["published_at"] == a["published_at"]
+    assert client.post(f"/api/store-notes/{b['id']}/publish", headers=admin).json()["status"] == "publicada"
+    assert len(lst(merch)) == 3
+    assert client.get("/api/store-notes/summary", headers=admin).json()[str(sid)] == {"publicadas": 3, "borradores": 0}
+
+    # Delete: gone for everyone, can't be edited
+    assert client.delete(f"/api/store-notes/{c['id']}", headers=admin).status_code == 200
+    assert c["id"] not in [n["id"] for n in lst(merch)] + [n["id"] for n in lst(admin)]
+    assert client.put(f"/api/store-notes/{c['id']}", headers=admin, json={"text": "x"}).status_code == 404
