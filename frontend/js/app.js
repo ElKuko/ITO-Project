@@ -1875,7 +1875,7 @@ function getDateRange(range) {
   return { from: null, to: null };
 }
 
-let cajasDashboard = { rows: [], qs: '', expanded: null };
+let cajasDashboard = { rows: [], qs: '', expanded: null, nscOnly: false };
 
 async function refreshDashboard() {
   const region = document.getElementById('filter-region').value;
@@ -1906,7 +1906,9 @@ async function refreshDashboard() {
     document.getElementById('stat-puestas').textContent = t.cajas_puestas.toLocaleString('es-PR');
     document.getElementById('stat-faltaron').textContent = t.cajas_faltaron.toLocaleString('es-PR');
     document.getElementById('stat-pending-reply').textContent = t.visits_pending_reply;
-    cajasDashboard = { rows: report.rows, qs, expanded: null };
+    document.getElementById('stat-nsc').textContent = t.no_se_compra;
+    // The "No se compra" filter stays on when the date/region filters change: it narrows whatever is loaded
+    cajasDashboard = { rows: report.rows, qs, expanded: null, nscOnly: cajasDashboard.nscOnly };
     renderCajasStores();
   } catch (err) {
     listEl.innerHTML = `<p class="meta">No se pudo cargar el dashboard: ${escapeHtml(err.message)}</p>`;
@@ -1928,8 +1930,19 @@ function sortCajasRows(rows, by) {
   if (by === 'puestas') sorted.sort((a, b) => b.cajas_puestas - a.cajas_puestas);
   else if (by === 'name') sorted.sort((a, b) => (a.label || '').localeCompare(b.label || '', 'es'));
   else if (by === 'pending_reply') sorted.sort((a, b) => b.visits_pending_reply - a.visits_pending_reply);
+  else if (by === 'nsc') sorted.sort((a, b) => b.no_se_compra - a.no_se_compra || (a.label || '').localeCompare(b.label || '', 'es'));
   else sorted.sort((a, b) => b.cajas_faltaron - a.cajas_faltaron || b.cajas_puestas - a.cajas_puestas);
   return sorted;
+}
+
+// "SKUs que no se compran" card: show only the stores (already filtered by date, region,
+// section and search) with SKUs marked No se compra. Tapping again shows all of them.
+function toggleNscFilter(force) {
+  cajasDashboard.nscOnly = typeof force === 'boolean' ? force : !cajasDashboard.nscOnly;
+  if (cajasDashboard.nscOnly) document.getElementById('cajas-sort').value = 'nsc';
+  else if (document.getElementById('cajas-sort').value === 'nsc') document.getElementById('cajas-sort').value = 'faltaron';
+  renderCajasStores();
+  if (cajasDashboard.nscOnly) document.getElementById('cajas-store-list').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function sortDashboardBy(value) {
@@ -1941,13 +1954,19 @@ function sortDashboardBy(value) {
 // Distributor messages of a store or visit still waiting for the reply screenshot.
 // (Sending is required to close a visit, so "not sent" isn't tracked here.)
 function commBadges(r, perVisit = false) {
+  const chips = [commChip(r, perVisit), !perVisit && r.no_se_compra
+    ? `<span class="comm-chip is-nsc">🚫 ${r.no_se_compra} SKU${r.no_se_compra === 1 ? '' : 's'} no se compra${r.no_se_compra === 1 ? '' : 'n'}</span>` : ''].filter(Boolean);
+  return chips.length ? `<span class="comm-chips">${chips.join('')}</span>` : '';
+}
+
+function commChip(r, perVisit) {
   if (!r.messages_total) return '';
   const reply = perVisit ? r.messages_pending_reply : r.visits_pending_reply;
   const unit = perVisit ? `mensaje${reply === 1 ? '' : 's'}` : `visita${reply === 1 ? '' : 's'}`;
   const chip = reply
     ? `<span class="comm-chip is-reply">📥 ${reply} ${unit} sin respuesta</span>`
     : '<span class="comm-chip is-ok">✓ Respuestas recibidas</span>';
-  return `<span class="comm-chips">${chip}</span>`;
+  return chip;
 }
 
 const searchKey = t => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -1956,11 +1975,19 @@ function renderCajasStores() {
   const listEl = document.getElementById('cajas-store-list');
   const query = searchKey(document.getElementById('filter-store-search')?.value.trim());
   const matches = text => !query || query.split(/\s+/).every(w => searchKey(text).includes(w));
+  const nscOnly = cajasDashboard.nscOnly;
   const rows = sortCajasRows(cajasDashboard.rows, document.getElementById('cajas-sort').value)
-    .filter(r => matches(`${r.label} ${r.region || ''}`));
+    .filter(r => matches(`${r.label} ${r.region || ''}`) && (!nscOnly || r.no_se_compra > 0));
+  const card = document.getElementById('stat-nsc-card');
+  card.classList.toggle('is-active', nscOnly);
+  card.setAttribute('aria-pressed', nscOnly);
+  const nscStores = cajasDashboard.rows.filter(r => r.no_se_compra > 0).length;
+  document.getElementById('cajas-active-filter').innerHTML = nscOnly ? `
+    <div class="cajas-filter-chip" role="status">🚫 Solo tiendas con SKUs que no se compran (${nscStores} de ${cajasDashboard.rows.length})
+      <button type="button" onclick="toggleNscFilter(false)" aria-label="Quitar filtro de SKUs que no se compran">Quitar ✕</button></div>` : '';
   // While searching, also list matching stores without visits in this period (to leave them notes)
   const withData = new Set(cajasDashboard.rows.map(r => r.key));
-  const others = query ? notesAdmin.allStores
+  const others = query && !nscOnly ? notesAdmin.allStores
     .filter(s => !withData.has(s.id) && matches(`${s.name} ${s.pueblo || ''} ${s.region || ''}`))
     .sort((a, b) => a.name.localeCompare(b.name, 'es')) : [];
   const countEl = document.getElementById('cajas-search-count');
@@ -1972,7 +1999,7 @@ function renderCajasStores() {
       ${notesButton(s.id, s.name)}</div></div>`).join('')}` : '';
   if (!rows.length) {
     listEl.innerHTML = (query ? `<p class="meta">Ninguna tienda con visitas coincide con "${escapeHtml(document.getElementById('filter-store-search').value.trim())}".</p>`
-      : '<p class="meta">No hay visitas enviadas con estos filtros.</p>') + othersHtml;
+      : `<p class="meta">${nscOnly ? 'Ninguna tienda tiene SKUs marcados No se compra con estos filtros.' : 'No hay visitas enviadas con estos filtros.'}</p>`) + othersHtml;
     return;
   }
   const max = Math.max(...rows.map(r => r.placement_opportunity));
@@ -2017,8 +2044,11 @@ async function loadCajasStoreDetail(storeId) {
     el.innerHTML = `
       <table class="cajas-table">
         <thead><tr><th scope="col">SKU</th><th scope="col" class="num">Puestas</th><th scope="col" class="num">Para ordenar</th></tr></thead>
-        <tbody>${skus.map(s => `<tr>
+        <tbody>${skus.map(s => !s.sku_records ? `<tr class="cajas-nsc-row">
           <td>${escapeHtml(s.label || 'SKU ' + s.key)}</td>
+          <td class="num" colspan="2">🚫 No se compra${s.no_se_compra_records > 1 ? ` (${s.no_se_compra_records} visitas)` : ''}</td>
+</tr>` : `<tr>
+          <td>${escapeHtml(s.label || 'SKU ' + s.key)}${s.no_se_compra ? ` <span class="comm-chip is-nsc">No se compra en ${s.no_se_compra_records} visita${s.no_se_compra_records === 1 ? '' : 's'}</span>` : ''}</td>
           <td class="num">${s.cajas_puestas}</td>
           <td class="num ${s.cajas_faltaron ? 'skr-f' : ''}">${s.cajas_faltaron}</td>
 </tr>`).join('')}</tbody>

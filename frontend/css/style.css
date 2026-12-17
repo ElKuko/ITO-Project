@@ -4943,3 +4943,15 @@ button.skr-pair-photo { width: 100%; padding: 0; border: none; cursor: pointer; 
 .cajas-others-title { margin: 14px 0 0; font-weight: 600; }
 .cajas-store-empty .cajas-store-row { cursor: default; }
 .cajas-store-empty .cajas-store-row:hover { background: none; }
+
+/* Dashboard: "SKUs que no se compran" metric and filter */
+@media (min-width: 900px) { .stats-grid.cajas-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (max-width: 899px) { .stats-grid.cajas-kpis .stat-nsc { grid-column: 1 / -1; } }
+#stat-nsc { color: #8E3B2A; }
+.stat-card-btn.is-active { outline: 3px solid #8E3B2A; background: #FBEFEB; }
+.comm-chip.is-nsc { background: #FBEFEB; color: #8E3B2A; }
+.cajas-filter-chip { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin: 10px 0 4px; padding: 8px 12px;
+  border-radius: 10px; background: #FBEFEB; color: #8E3B2A; font-size: 14px; font-weight: 600; }
+.cajas-filter-chip button { margin-left: auto; min-height: 32px; padding: 4px 12px; border: 1px solid #8E3B2A; border-radius: 8px;
+  background: #fff; color: #8E3B2A; font: inherit; font-size: 13px; cursor: pointer; }
+.cajas-nsc-row td { color: #8E3B2A; }

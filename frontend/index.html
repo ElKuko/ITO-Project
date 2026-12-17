@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
-  <link rel="stylesheet" href="/css/style.css?v=20261217e">
+  <link rel="stylesheet" href="/css/style.css?v=20261217f">
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
 </head>
@@ -410,6 +410,10 @@
             <div class="stat-value" id="stat-pending-reply">-</div>
             <div class="stat-label">📥 Visitas sin respuesta del distribuidor</div>
           </button>
+          <button type="button" class="stat-card stat-card-btn stat-nsc" id="stat-nsc-card" aria-pressed="false" onclick="toggleNscFilter()" title="Mostrar solo las tiendas con SKUs que no se compran">
+            <div class="stat-value" id="stat-nsc">-</div>
+            <div class="stat-label">🚫 SKUs que no se compran</div>
+          </button>
         </div>
 
         <!-- By store -->
@@ -425,6 +429,7 @@
                 <option value="faltaron">Más cajas para ordenar</option>
                 <option value="puestas">Más cajas puestas</option>
                 <option value="pending_reply">Más respuestas pendientes</option>
+                <option value="nsc">Más SKUs que no se compran</option>
                 <option value="name">Nombre</option>
               </select>
             </label>
@@ -433,6 +438,7 @@
             <span><span class="cajas-swatch cajas-swatch-p"></span>Cajas puestas</span>
             <span><span class="cajas-swatch cajas-swatch-f"></span>Cajas para ordenar</span>
           </div>
+          <div id="cajas-active-filter"></div>
           <div id="cajas-store-list" class="cajas-store-list"><p class="meta">Cargando…</p></div>
         </div>
 
@@ -1015,8 +1021,8 @@
   </div>
 
   <script src="/vendor/leaflet/leaflet.js"></script>
-  <script src="/js/api.js?v=20261217e"></script>
-  <script src="/js/app.js?v=20261217e"></script>
+  <script src="/js/api.js?v=20261217f"></script>
+  <script src="/js/app.js?v=20261217f"></script>
   <script>
     // Register service worker for PWA
     if ('serviceWorker' in navigator) {

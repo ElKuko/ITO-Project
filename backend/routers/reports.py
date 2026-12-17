@@ -290,7 +290,9 @@ def get_cajas_report(
     _require_reports_access(current_user)
     if group_by not in CAJAS_GROUPS:
         raise HTTPException(status_code=400, detail=f"group_by must be one of {CAJAS_GROUPS}")
-    rows = _cajas_query(db, store_id, sku_id, section, merchandiser_id, date_from, date_to, region).all()
+    # "No se compra" records come along (no counts) so stores whose SKUs aren't bought still show
+    rows = _cajas_query(db, store_id, sku_id, section, merchandiser_id, date_from, date_to, region,
+                        include_not_bought=True).all()
 
     groups = {}
     for a, v in rows:
@@ -303,12 +305,17 @@ def get_cajas_report(
             "visit": (v.id, f"{v.store.name if v.store else v.store_id} · {pr_date(v.start_time)}"),
         }[group_by]
         g = groups.setdefault(key, {"key": key, "label": label, "p": 0, "f": 0, "skus": 0, "visits": set(),
-                                    "last": None, "region": v.store.region if v.store else None})
+                                    "last": None, "region": v.store.region if v.store else None,
+                                    "nsc": set(), "nsc_records": 0})
         g["last"] = max(g["last"], v.start_time) if g["last"] else v.start_time
+        g["visits"].add(v.id)
+        if a.cajas_puestas is None or a.cajas_faltaron is None:  # marked "No se compra"
+            g["nsc"].add((v.store_id, a.sku_id))
+            g["nsc_records"] += 1
+            continue
         g["p"] += a.cajas_puestas
         g["f"] += a.cajas_faltaron
         g["skus"] += 1
-        g["visits"].add(v.id)
 
     comm = _communication_by_visit(db, {v.id for _, v in rows})
 
@@ -329,6 +336,9 @@ def get_cajas_report(
          "last_visit_at": g["last"].isoformat() + "Z" if g["last"] else None,
          **({"region": g["region"]} if group_by == "store" else {}),
          **comm_counts(g["visits"]),
+         # distinct store–SKU pairs marked "No se compra" (for a SKU row: stores not buying it);
+         # no_se_compra_records: how many times it was marked (one per visit)
+         "no_se_compra": len(g["nsc"]), "no_se_compra_records": g["nsc_records"],
          **_rates(g["p"], g["f"])}
         for g in groups.values()
     ]
@@ -337,7 +347,10 @@ def get_cajas_report(
     total_f = sum(r["cajas_faltaron"] for r in result)
     return {
         "group_by": group_by,
-        "totals": {"visits": len({v.id for _, v in rows}), "sku_records": len(rows),
+        "totals": {"visits": len({v.id for _, v in rows}),
+                   "sku_records": sum(1 for a, _ in rows if a.cajas_puestas is not None and a.cajas_faltaron is not None),
+                   "no_se_compra": len({(v.store_id, a.sku_id) for a, v in rows
+                                        if a.cajas_puestas is None or a.cajas_faltaron is None}),
                    **comm_counts({v.id for _, v in rows}), **_rates(total_p, total_f)},
         "rows": result,
     }

@@ -306,7 +306,16 @@ def test_no_se_compra_completes_without_photos_or_counts():
 
     rows = [r for r in client.get(f"/api/reports/cajas/records?store_id={store_id}", headers=admin).json()]
     assert len(rows) == 2 and all(r["no_se_compra"] and r["cajas_puestas"] is None for r in rows)
-    assert client.get(f"/api/reports/cajas?group_by=store&store_id={store_id}", headers=admin).json()["rows"] == []
+    # The store shows on the dashboard with its "No se compra" SKUs and no boxes
+    rep = client.get(f"/api/reports/cajas?group_by=store&store_id={store_id}", headers=admin).json()
+    (row,) = rep["rows"]
+    assert (row["no_se_compra"], row["cajas_puestas"], row["cajas_faltaron"], row["sku_records"]) == (2, 0, 0, 0)
+    assert (rep["totals"]["no_se_compra"], rep["totals"]["sku_records"]) == (2, 0)
+    by_sku = client.get(f"/api/reports/cajas?group_by=sku&store_id={store_id}", headers=admin).json()["rows"]
+    assert sorted(r["key"] for r in by_sku if r["no_se_compra"]) == sorted(produce)
+    # A date range without that visit: nothing
+    assert client.get(f"/api/reports/cajas?group_by=store&store_id={store_id}&date_from=2000-01-01&date_to=2000-01-02",
+                      headers=admin).json()["totals"]["no_se_compra"] == 0
     # Locked after submission
     r = client.put(f"/api/visits/{visit}/sku-report/no-se-compra", headers=merch,
                    json={"segment": "produce", "sku_id": produce[0], "no_se_compra": False})
