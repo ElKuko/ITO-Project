@@ -4887,3 +4887,20 @@ button.skr-pair-photo { width: 100%; padding: 0; border: none; cursor: pointer; 
   .map-panel { border-left: none; overflow: visible; }
   .map-facts { grid-template-columns: 1fr 1fr; }
 }
+
+/* ═══ Import approvals from Excel ═════════════════════════════════════════ */
+.imp-card { margin-bottom: 16px; }
+.imp-card h3 { margin-bottom: 4px; }
+.imp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; }
+.imp-file { cursor: pointer; }
+.imp-summary { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: #f8f9fa; font-size: 14px; }
+.imp-summary.is-done { background: #E6F4EA; border-color: #34a853; }
+.imp-stats { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.imp-summary details { margin-top: 8px; }
+.imp-summary summary { cursor: pointer; font-weight: 600; }
+.imp-table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 13px; background: #fff; }
+.imp-table th, .imp-table td { padding: 5px 8px; border-bottom: 1px solid #eef0f2; text-align: left; }
+.imp-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.imp-problems ul { margin: 6px 0 0 18px; font-size: 13px; max-height: 220px; overflow-y: auto; }
+.imp-problems summary { color: #b3261e; }
+.imp-error { margin-top: 10px; color: #b3261e; font-weight: 600; }

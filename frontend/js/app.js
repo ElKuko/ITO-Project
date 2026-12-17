@@ -2105,6 +2105,87 @@ async function saveApprovals() {
   }
 }
 
+// ── Import approvals from Excel (add-only) ─────────────────────────────────
+let approvalImportFile = null;
+
+function importProblemList(title, items) {
+  if (!items.length) return '';
+  return `<details class="imp-problems"><summary>${title} (${items.length})</summary>
+    <ul>${items.map(i => `<li><b>${escapeHtml(i.label)}</b> — ${escapeHtml(i.reason)}</li>`).join('')}</ul></details>`;
+}
+
+function renderApprovalImport(r) {
+  const el = document.getElementById('imp-result');
+  const stores = r.stores.filter(s => s.nuevos > 0);
+  el.innerHTML = `
+    <div class="imp-summary ${r.applied ? 'is-done' : ''}">
+      ${r.applied
+        ? `<p><b>✓ Listo:</b> se agregaron <b>${r.new_approvals}</b> aprobaciones en ${stores.length} tiendas (${r.quarter}). No se quitó nada.</p>`
+        : `<p>Archivo <b>${escapeHtml(approvalImportFile.name)}</b> · formato: ${escapeHtml(r.layout)} · ${r.rows} filas</p>
+           <ul class="imp-stats">
+             <li><b>${r.new_approvals}</b> aprobaciones nuevas</li>
+             <li><b>${r.already_approved}</b> ya estaban aprobadas</li>
+             <li><b>${r.stores_matched}</b> tiendas reconocidas</li>
+           </ul>`}
+      ${stores.length ? `<details ${r.applied ? '' : 'open'}><summary>Tiendas con productos nuevos (${stores.length})</summary>
+        <table class="imp-table"><thead><tr><th scope="col">Tienda</th><th scope="col" class="num">Nuevos</th><th scope="col" class="num">Total después</th></tr></thead>
+        <tbody>${stores.map(s => `<tr><td>${escapeHtml(s.store)}</td><td class="num">+${s.nuevos}</td><td class="num">${s.total_despues}</td></tr>`).join('')}</tbody></table></details>` : ''}
+      ${importProblemList('Tiendas que no se reconocieron', r.unmatched_stores)}
+      ${importProblemList('Productos que no se reconocieron', r.unmatched_skus)}
+      ${(r.unmatched_stores.length || r.unmatched_skus.length) && !r.applied
+        ? '<p class="meta">Las filas no reconocidas se ignoran. Corrija los nombres en el archivo y vuelva a subirlo si las necesita.</p>' : ''}
+      ${!r.applied ? `<div class="imp-actions">
+          <button type="button" class="btn btn-primary" ${r.new_approvals ? '' : 'disabled'} onclick="applyApprovalImport()">Agregar ${r.new_approvals} aprobaciones</button>
+          <button type="button" class="btn btn-outline" onclick="cancelApprovalImport()">Cancelar</button></div>` : ''}
+    </div>`;
+}
+
+async function previewApprovalImport(file) {
+  if (!file) return;
+  approvalImportFile = file;
+  const el = document.getElementById('imp-result');
+  el.innerHTML = '<p class="meta">Leyendo archivo…</p>';
+  try {
+    renderApprovalImport(await apiUpload('/approvals/import', file));
+  } catch (err) {
+    el.innerHTML = `<p class="imp-error">${escapeHtml(err.message)}</p>`;
+  }
+  document.getElementById('imp-file').value = '';
+}
+
+async function applyApprovalImport() {
+  if (!approvalImportFile) return;
+  try {
+    const r = await apiUpload('/approvals/import?apply=true', approvalImportFile);
+    renderApprovalImport(r);
+    toast(`Se agregaron ${r.new_approvals} aprobaciones`);
+    approvalImportFile = null;
+    if (approvalsState.storeId) loadStoreApprovals();
+  } catch (err) {
+    toast('Error importando: ' + err.message, 5000);
+  }
+}
+
+function cancelApprovalImport() {
+  approvalImportFile = null;
+  document.getElementById('imp-result').innerHTML = '';
+}
+
+async function downloadApprovalTemplate() {
+  let skus = [], stores = [];
+  try { [skus, stores] = await Promise.all([apiGet('/skus/'), apiGet('/stores/')]); } catch (e) { /* plain template */ }
+  const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = [['Tienda', 'Pueblo', 'UPC', 'Producto'].join(',')];
+  const ex = stores.slice(0, 2);
+  ex.forEach(st => skus.slice(0, 2).forEach(k => lines.push([q(st.name), q(st.pueblo), q(k.barcode), q(k.name)].join(','))));
+  const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'plantilla_skus_por_tienda.csv';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 // ══════════════════════════════════════════════════════════════════════════
 // ═══ ADMIN CONSOLE ════════════════════════════════════════════════════════
 // ══════════════════════════════════════════════════════════════════════════

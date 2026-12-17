@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
-  <link rel="stylesheet" href="/css/style.css?v=20261217b">
+  <link rel="stylesheet" href="/css/style.css?v=20261217c">
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
 </head>
@@ -446,6 +446,17 @@
     <div id="page-approvals" class="page">
       <div class="container">
         <h2 style="margin:16px 0 12px;">SKUs Aprobados por Tienda</h2>
+        <section class="card imp-card" aria-labelledby="imp-title">
+          <h3 id="imp-title">Importar desde Excel</h3>
+          <p class="meta">Agrega productos aprobados a muchas tiendas a la vez. <b>Solo agrega:</b> nunca quita productos que ya están aprobados.
+            Columnas aceptadas: <b>Tienda</b> (y opcional <b>Pueblo</b>) + <b>UPC</b>, <b>Item BHI</b> o <b>Producto</b>; o una cuadrícula con tiendas y productos marcados con X.</p>
+          <div class="imp-actions">
+            <label class="btn btn-primary imp-file">Elegir archivo (.xlsx o .csv)
+              <input type="file" id="imp-file" accept=".xlsx,.xlsm,.csv" onchange="previewApprovalImport(this.files[0])" hidden></label>
+            <button type="button" class="btn btn-outline" onclick="downloadApprovalTemplate()">Descargar plantilla</button>
+          </div>
+          <div id="imp-result" aria-live="polite"></div>
+        </section>
         <div class="form-group">
           <label>Seleccionar Tienda</label>
           <select id="approval-store-select" onchange="loadStoreApprovals()">
@@ -975,8 +986,8 @@
   </div>
 
   <script src="/vendor/leaflet/leaflet.js"></script>
-  <script src="/js/api.js?v=20261217b"></script>
-  <script src="/js/app.js?v=20261217b"></script>
+  <script src="/js/api.js?v=20261217c"></script>
+  <script src="/js/app.js?v=20261217c"></script>
   <script>
     // Register service worker for PWA
     if ('serviceWorker' in navigator) {

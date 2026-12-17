@@ -523,3 +523,65 @@ def test_route_map_and_editing():
     dup = client.put(f"/api/route-map/routes/{norte['id']}/stops", headers=admin,
                      json={"stops": [{"store_id": sid, "day": "Lunes", "visit_order": 1}, {"store_id": sid, "day": "Martes", "visit_order": 1}]})
     assert dup.status_code == 400
+
+
+def test_import_approvals_add_only():
+    import io
+    import openpyxl
+    merch, admin = login("merch1", "merch123"), login("admin", "admin123")
+    db = SessionLocal()
+    stores = db.query(Store).filter(Store.is_active == True, Store.name.like("% - %")).order_by(Store.id).all()
+    s1, s2, s3 = stores[10], stores[11], stores[12]
+    skus = db.query(SKU).filter(SKU.is_active == True, SKU.barcode.isnot(None)).order_by(SKU.id).all()
+    k1, k2, k3 = skus[0], skus[1], skus[2]
+    # s1 already has k1, approved in an earlier quarter (carried forward)
+    db.query(StoreSKUApproval).filter(StoreSKUApproval.store_id.in_([s1.id, s2.id, s3.id])).delete(synchronize_session=False)
+    db.add(StoreSKUApproval(store_id=s1.id, sku_id=k1.id, quarter="2020-Q1"))
+    db.commit()
+
+    def xlsx(rows):
+        wb = openpyxl.Workbook()
+        for r in rows:
+            wb.active.append(r)
+        buf = io.BytesIO()
+        wb.save(buf)
+        return buf.getvalue()
+
+    base1 = s1.name.split(" - ")[0]
+    # List layout: Tienda + Pueblo separate, products by UPC (with dashes), name, and one unknown
+    content = xlsx([
+        ["Tienda", "Pueblo", "UPC", "Producto"],
+        [base1, s1.pueblo, k2.barcode, ""],
+        [s1.name, "", "", k1.name],
+        [s2.name.upper(), "", k3.barcode.replace("-", ""), ""],
+        ["Tienda Que No Existe", "Ponce", k1.barcode, ""],
+        [s2.name, "", "", "Producto Inventado XYZ"],
+    ])
+    up = lambda c, apply, h=admin, name="a.xlsx": client.post(f"/api/approvals/import?apply={'true' if apply else 'false'}",
+                                                            headers=h, files={"file": (name, c)})
+    assert up(content, False, merch).status_code == 403
+    prev = up(content, False).json()
+    assert prev["new_approvals"] == 2 and prev["already_approved"] == 1 and prev["stores_matched"] == 2
+    assert [x["label"] for x in prev["unmatched_stores"]] == ["Tienda Que No Existe · Ponce"]
+    assert [x["label"] for x in prev["unmatched_skus"]] == ["Producto Inventado XYZ"]
+    assert db.query(StoreSKUApproval).filter(StoreSKUApproval.store_id == s2.id).count() == 0  # preview saves nothing
+    done = up(content, True).json()
+    assert done["applied"] and done["new_approvals"] == 2
+    eff = lambda sid: {a["sku_id"] for a in client.get(f"/api/approvals/?store_id={sid}&effective=true", headers=admin).json()}
+    assert eff(s1.id) == {k1.id, k2.id}  # k1 carried forward, not lost
+    assert eff(s2.id) == {k3.id}
+    assert up(content, False).json()["new_approvals"] == 0  # importing again adds nothing
+
+    # Grid layout (stores down, products across by UPC), as CSV; blanks never remove
+    csv_text = f"Tienda,{k1.barcode},{k2.barcode}\n{s2.name},X,\n{s3.name},,sí\n{s1.name},,\n"
+    done = up(csv_text.encode(), True, name="g.csv").json()
+    assert done["new_approvals"] == 2
+    assert eff(s1.id) == {k1.id, k2.id} and eff(s2.id) == {k1.id, k3.id} and eff(s3.id) == {k2.id}
+
+    # Grid layout transposed (products down, stores across)
+    content = xlsx([["UPC", "Producto", s3.name], [k3.barcode, k3.name, 1], [k1.barcode, k1.name, None]])
+    assert up(content, True).json()["new_approvals"] == 1
+    assert eff(s3.id) == {k2.id, k3.id}
+
+    assert up(b"hola", False, name="x.pdf").status_code == 400
+    db.close()

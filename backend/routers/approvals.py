@@ -4,13 +4,13 @@ Workflow A: Merchandisers can maintain the approved SKU list for each store.
 Changes are tracked in the audit log.
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session, joinedload
 
 from ..database import get_db
 from ..models import StoreSKUApproval, ApprovalAuditLog, Store, SKU, User
 from ..schemas import ApprovalCreate, ApprovalOut, ApprovalBulkUpdate, ApprovalAuditOut
-from ..auth import get_current_user
+from ..auth import get_current_user, require_admin
 
 router = APIRouter(prefix="/api/approvals", tags=["approvals"])
 
@@ -201,3 +201,24 @@ def list_audit_log(
     if quarter:
         q = q.filter(ApprovalAuditLog.quarter == quarter)
     return q.order_by(ApprovalAuditLog.timestamp.desc()).limit(limit).all()
+
+
+@router.post("/import")
+async def import_approvals_file(
+    file: UploadFile = File(...),
+    apply: bool = False,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    """Add store↔SKU approvals from an Excel/CSV file. Never removes anything.
+    apply=false returns a preview; apply=true saves."""
+    from ..approval_import import import_approvals
+    content = await file.read()
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="El archivo es muy grande (máximo 10 MB).")
+    try:
+        return import_approvals(db, file.filename, content, current_user.id, apply)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:  # unreadable/corrupt file
+        raise HTTPException(status_code=400, detail=f"No se pudo leer el archivo: {e}")
