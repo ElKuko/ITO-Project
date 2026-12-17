@@ -66,6 +66,9 @@ function showApp() {
   if (navDashboard) navDashboard.style.display = isAdmin ? 'block' : 'none';
   if (navAdmin) navAdmin.style.display = isAdmin ? 'block' : 'none';
 
+  // Admins: the route map replaces the visit tab
+  document.getElementById('nav-mapa').style.display = isAdmin ? 'block' : 'none';
+  document.getElementById('nav-visit').style.display = isAdmin ? 'none' : 'block';
   // Everyone has the route chat tab
   if (navChat) navChat.style.display = 'block';
   refreshChatBadge();
@@ -78,6 +81,8 @@ function showApp() {
   let lastTab = localStorage.getItem('activeTab') || 'visit';
   if ((lastTab === 'approvals' && !isAdmin) || (lastTab === 'pendientes' && isAdmin)) lastTab = 'visit';
   if (lastTab === 'route-history') lastTab = 'chat';
+  if (isAdmin && lastTab === 'visit') lastTab = 'mapa';
+  if (!isAdmin && lastTab === 'mapa') lastTab = 'visit';
   navigateTo(lastTab);
 }
 
@@ -100,6 +105,7 @@ function navigateTo(page) {
     case 'dashboard': loadDashboardPage(); break;
     case 'approvals': loadApprovalsPage(); break;
     case 'pendientes': loadPendientesPage(); break;
+    case 'mapa': loadMapaPage(); break;
     case 'admin': loadAdminPage(); break;
   }
 }
@@ -6704,3 +6710,404 @@ document.addEventListener('DOMContentLoaded', () => {
   const el = document.getElementById('app-version');
   if (el && version) el.textContent = `Versión ${version}`;
 });
+
+
+// ══════════════════════════════════════════════════════════════════════════
+// ═══ MAPA DE RUTAS (admin) ════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════════════════════
+//
+// All stores on a map of Puerto Rico with each route's days drawn in visit order.
+// Route changes (move a store to another day, reorder, optimize) are a draft with
+// before → after numbers until "Guardar cambios".
+
+const MAP_DAY_COLORS = {  // Okabe–Ito (colorblind-safe); days are also labeled, never color-only
+  Lunes: '#0072B2', Martes: '#E69F00', 'Miércoles': '#009E73', Jueves: '#CC79A7', Viernes: '#D55E00', 'Sábado': '#56B4E9',
+};
+const ROAD_FACTOR = 1.3, KMH = 40, MIN_PER_STOP = 30;
+
+let mapState = {
+  map: null, layer: null, data: null, routeId: null, day: 'Todos', colorBy: 'day', period: 30,
+  original: [], draft: [], selectedStoreId: null, movingStoreId: null, fitted: false,
+};
+
+function kmBetween(a, b) {
+  const R = 6371, toRad = d => d * Math.PI / 180;
+  const dLat = toRad(b.lat - a.lat), dLng = toRad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h)) * ROAD_FACTOR;
+}
+
+const mapStore = id => mapState.data.stores.find(s => s.id === id);
+
+function dayStops(stops, day) {
+  return stops.filter(s => s.day === day).sort((a, b) => a.visit_order - b.visit_order);
+}
+
+function dayStats(stops, day) {
+  const list = dayStops(stops, day).map(s => mapStore(s.store_id)).filter(s => s && s.lat);
+  let km = 0;
+  for (let i = 1; i < list.length; i++) km += kmBetween(list[i - 1], list[i]);
+  const hours = km / KMH + list.length * MIN_PER_STOP / 60;
+  return { stores: dayStops(stops, day).length, km, hours, pueblos: [...new Set(list.map(s => s.pueblo).filter(Boolean))] };
+}
+
+async function loadMapaPage(reload = false) {
+  if (typeof L === 'undefined') {
+    document.getElementById('route-map').innerHTML = '<p class="meta" style="padding:16px;">No se pudo cargar el mapa. Revise la conexión a internet.</p>';
+    return;
+  }
+  if (!mapState.map) {
+    mapState.map = L.map('route-map', { zoomControl: true }).setView([18.22, -66.45], 9);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 18, attribution: '&copy; colaboradores de OpenStreetMap',
+    }).addTo(mapState.map);
+    mapState.layer = L.layerGroup().addTo(mapState.map);
+  }
+  setTimeout(() => mapState.map.invalidateSize(), 50);
+  if (mapState.data && !reload) { renderMap(); return; }
+  if (mapHasDraft() && reload) {
+    if (!confirm('Tiene cambios sin guardar en la ruta. ¿Descartarlos y recargar?')) return;
+  }
+  try {
+    mapState.data = await apiGet(`/route-map/?days=${mapState.period}`);
+  } catch (err) {
+    toast('Error cargando el mapa: ' + err.message);
+    return;
+  }
+  const routes = mapState.data.routes;
+  if (!mapState.routeId || !routes.some(r => r.id === mapState.routeId)) mapState.routeId = routes[0]?.id || null;
+  document.getElementById('map-route').innerHTML = routes.map(r =>
+    `<option value="${r.id}" ${r.id === mapState.routeId ? 'selected' : ''}>${escapeHtml(r.name)}${r.merchandiser ? ' · ' + escapeHtml(r.merchandiser) : ''}</option>`).join('');
+  resetMapDraft();
+  renderMap();
+}
+
+function resetMapDraft() {
+  const stops = mapState.data.stops.filter(s => s.route_id === mapState.routeId);
+  mapState.original = stops.map(s => ({ ...s }));
+  mapState.draft = stops.map(s => ({ ...s }));
+}
+
+function onMapRouteChange(value) {
+  if (mapHasDraft() && !confirm('Tiene cambios sin guardar. ¿Descartarlos y cambiar de ruta?')) {
+    document.getElementById('map-route').value = mapState.routeId;
+    return;
+  }
+  mapState.routeId = parseInt(value, 10);
+  mapState.selectedStoreId = null;
+  mapState.fitted = false;
+  resetMapDraft();
+  renderMap();
+}
+
+function setMapDay(day) {
+  mapState.day = day;
+  mapState.fitted = false;
+  renderMap();
+}
+
+function mapHasDraft() {
+  const key = s => `${s.store_id}:${s.day}:${s.visit_order}`;
+  const a = new Set(mapState.original.map(key));
+  return mapState.draft.length !== mapState.original.length || mapState.draft.some(s => !a.has(key(s)));
+}
+
+function routeDays() {
+  const used = new Set([...mapState.original, ...mapState.draft].map(s => s.day));
+  return mapState.data.days.filter(d => used.has(d) || d !== 'Sábado');
+}
+
+// Marker color: by day, or a one-hue scale for cajas para ordenar / days since the last visit.
+function markerColor(store, day) {
+  if (mapState.colorBy === 'day') return MAP_DAY_COLORS[day] || '#6B7280';
+  if (mapState.colorBy === 'faltaron') {
+    const f = store.cajas_faltaron;
+    return f === 0 ? '#F3D9C9' : f <= 5 ? '#E8A07A' : f <= 15 ? '#C4612C' : '#7A2E0B';
+  }
+  if (!store.last_visit_at) return '#1E1B4B';
+  const daysAgo = (Date.now() - new Date(store.last_visit_at)) / 86400000;
+  return daysAgo <= 7 ? '#C7D2FE' : daysAgo <= 14 ? '#818CF8' : daysAgo <= 30 ? '#4F46E5' : '#1E1B4B';
+}
+
+function isLightColor(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 > 0.65;
+}
+
+function renderMapLegend() {
+  const el = document.getElementById('map-legend');
+  const item = (color, label) => `<span class="map-legend-item"><span class="map-swatch" style="background:${color}"></span>${label}</span>`;
+  if (mapState.colorBy === 'day') {
+    el.innerHTML = routeDays().map(d => item(MAP_DAY_COLORS[d], d)).join('') +
+      item('#9CA3AF', 'Sin ruta') + '<span class="map-legend-item"><span class="map-swatch is-approx"></span>Ubicación aproximada</span>';
+  } else if (mapState.colorBy === 'faltaron') {
+    el.innerHTML = `<b>Cajas para ordenar (${mapState.period} días)</b>` +
+      item('#F3D9C9', '0') + item('#E8A07A', '1–5') + item('#C4612C', '6–15') + item('#7A2E0B', '16+');
+  } else {
+    el.innerHTML = '<b>Días desde la última visita</b>' +
+      item('#C7D2FE', '≤7') + item('#818CF8', '8–14') + item('#4F46E5', '15–30') + item('#1E1B4B', '30+ / nunca');
+  }
+}
+
+function renderMap() {
+  if (!mapState.data) return;
+  const layer = mapState.layer;
+  layer.clearLayers();
+  const days = routeDays();
+  const showDays = mapState.day === 'Todos' ? days : [mapState.day];
+  const routed = new Set(mapState.draft.map(s => s.store_id));
+  const bounds = [];
+
+  for (const day of showDays) {
+    const stops = dayStops(mapState.draft, day);
+    const pts = stops.map(s => mapStore(s.store_id)).filter(s => s && s.lat);
+    if (pts.length > 1) {
+      L.polyline(pts.map(s => [s.lat, s.lng]), {
+        color: MAP_DAY_COLORS[day], weight: mapState.day === 'Todos' ? 3 : 4, opacity: mapState.colorBy === 'day' ? 0.85 : 0.45,
+      }).addTo(layer);
+    }
+    stops.forEach(stop => {
+      const s = mapStore(stop.store_id);
+      if (!s || !s.lat) return;
+      bounds.push([s.lat, s.lng]);
+      const selected = mapState.selectedStoreId === s.id;
+      const icon = L.divIcon({
+        className: '',
+        html: `<div class="map-pin ${s.location_source === 'pueblo' ? 'is-approx' : ''} ${selected ? 'is-selected' : ''} ${isLightColor(markerColor(s, day)) ? 'is-light' : ''}"
+          style="background:${markerColor(s, day)}" title="${escapeHtml(s.name)}">${stop.visit_order}</div>`,
+        iconSize: [26, 26], iconAnchor: [13, 13],
+      });
+      const marker = L.marker([s.lat, s.lng], { icon, draggable: mapState.movingStoreId === s.id, title: s.name })
+        .addTo(layer)
+        .bindTooltip(`${escapeHtml(s.name)} · ${day} #${stop.visit_order}`, { direction: 'top', offset: [0, -12] })
+        .on('click', () => selectMapStore(s.id));
+      if (mapState.movingStoreId === s.id) marker.on('dragend', e => saveStoreLocation(s.id, e.target.getLatLng()));
+    });
+  }
+  // Stores without a route stop (candidates to add)
+  if (mapState.day === 'Todos') {
+    mapState.data.stores.filter(s => !routed.has(s.id) && s.lat).forEach(s => {
+      L.circleMarker([s.lat, s.lng], { radius: 6, color: '#6B7280', weight: 1, fillColor: '#9CA3AF', fillOpacity: 0.8 })
+        .addTo(layer).bindTooltip(`${escapeHtml(s.name)} · sin ruta`).on('click', () => selectMapStore(s.id));
+    });
+  }
+  if (!mapState.fitted && bounds.length) {
+    mapState.map.fitBounds(bounds, { padding: [30, 30], maxZoom: 13 });
+    mapState.fitted = true;
+  }
+  renderMapLegend();
+  renderMapPanel();
+}
+
+function renderMapPanel() {
+  const days = routeDays();
+  document.getElementById('map-days').innerHTML = ['Todos', ...days].map(d => `
+    <button type="button" class="map-day ${mapState.day === d ? 'is-active' : ''}" aria-pressed="${mapState.day === d}" onclick="setMapDay('${d}')">
+      ${d !== 'Todos' ? `<span class="map-swatch" style="background:${MAP_DAY_COLORS[d]}"></span>` : ''}${d}</button>`).join('');
+
+  // Draft bar
+  const changed = mapHasDraft();
+  document.getElementById('map-draft').innerHTML = changed ? `
+    <div class="map-draft-bar" role="status">
+      <span><b>Cambios sin guardar</b> en la ruta</span>
+      <button type="button" class="btn btn-outline btn-sm" onclick="discardMapDraft()">Descartar</button>
+      <button type="button" class="btn btn-primary btn-sm" onclick="saveMapDraft()">Guardar cambios</button>
+    </div>` : '';
+
+  // Day summary (before → after when there's a draft)
+  const fmt = (a, b, f) => (changed && f(a) !== f(b)) ? `<s>${f(a)}</s> → <b>${f(b)}</b>` : f(b);
+  const rows = days.map(d => {
+    const a = dayStats(mapState.original, d), b = dayStats(mapState.draft, d);
+    return `<tr class="${mapState.day === d ? 'is-active' : ''}" onclick="setMapDay('${d}')">
+      <th scope="row"><span class="map-swatch" style="background:${MAP_DAY_COLORS[d]}"></span>${d}
+        <span class="map-towns">${escapeHtml(b.pueblos.join(', ') || '—')}</span></th>
+      <td class="num">${fmt(a.stores, b.stores, x => x)}</td>
+      <td class="num">${fmt(a.km, b.km, x => Math.round(x))}</td>
+      <td class="num">${fmt(a.hours, b.hours, x => x.toFixed(1))}</td></tr>`;
+  }).join('');
+  const tot = (stops, k) => days.reduce((t, d) => t + dayStats(stops, d)[k], 0);
+  document.getElementById('map-day-summary').innerHTML = `
+    <table class="map-table">
+      <thead><tr><th scope="col">Día · pueblos</th><th scope="col" class="num">Tiendas</th><th scope="col" class="num">km</th><th scope="col" class="num">Horas</th></tr></thead>
+      <tbody>${rows}</tbody>
+      <tfoot><tr><th scope="row">Semana</th><td class="num">${tot(mapState.draft, 'stores')}</td>
+        <td class="num">${fmt(tot(mapState.original, 'km'), tot(mapState.draft, 'km'), x => Math.round(x))}</td>
+        <td class="num">${fmt(tot(mapState.original, 'hours'), tot(mapState.draft, 'hours'), x => x.toFixed(1))}</td></tr></tfoot>
+    </table>`;
+
+  // Selected day: ordered stops with controls
+  const card = document.getElementById('map-day-card');
+  if (mapState.day === 'Todos') {
+    const approx = mapState.data.stores.filter(s => s.location_source === 'pueblo').length;
+    card.innerHTML = `<h3>Cómo usar</h3>
+      <p class="map-note">Toque un día para ver su orden de visita, moverlo o optimizarlo. Toque un pin para ver la tienda.
+      ${approx ? `<br><b>${approx}</b> tiendas usan la ubicación aproximada del pueblo (borde punteado): ajústelas desde la tienda para mejores distancias.` : ''}</p>`;
+  } else {
+    const stops = dayStops(mapState.draft, mapState.day);
+    let prev = null;
+    const items = stops.map((st, i) => {
+      const s = mapStore(st.store_id);
+      const km = prev && s?.lat && prev.lat ? kmBetween(prev, s) : null;
+      prev = s;
+      return `<li class="map-stop ${mapState.selectedStoreId === s.id ? 'is-selected' : ''}">
+        <span class="map-pin-sm" style="background:${MAP_DAY_COLORS[mapState.day]}">${st.visit_order}</span>
+        <button type="button" class="map-stop-name" onclick="selectMapStore(${s.id})">${escapeHtml(s.name)}
+          <span>${escapeHtml(s.pueblo || '')}${km !== null ? ` · ${km.toFixed(1)} km` : ''}</span></button>
+        <span class="map-stop-actions">
+          <button type="button" aria-label="Subir" ${i === 0 ? 'disabled' : ''} onclick="moveMapStop(${s.id}, -1)">↑</button>
+          <button type="button" aria-label="Bajar" ${i === stops.length - 1 ? 'disabled' : ''} onclick="moveMapStop(${s.id}, 1)">↓</button>
+        </span></li>`;
+    }).join('');
+    const st = dayStats(mapState.draft, mapState.day);
+    card.innerHTML = `<div class="map-card-head"><h3><span class="map-swatch" style="background:${MAP_DAY_COLORS[mapState.day]}"></span>${mapState.day}</h3>
+        <button type="button" class="btn btn-outline btn-sm" onclick="optimizeMapDay('${mapState.day}')" ${stops.length < 3 ? 'disabled' : ''}>Optimizar orden</button></div>
+      <p class="map-note">${st.stores} tiendas · ${Math.round(st.km)} km · ${st.hours.toFixed(1)} h aprox.</p>
+      <ol class="map-stops">${items || '<li class="map-note">Sin tiendas este día.</li>'}</ol>`;
+  }
+  renderMapStoreCard();
+}
+
+function renderMapStoreCard() {
+  const card = document.getElementById('map-store-card');
+  const s = mapState.selectedStoreId && mapStore(mapState.selectedStoreId);
+  if (!s) { card.hidden = true; return; }
+  const stop = mapState.draft.find(x => x.store_id === s.id);
+  const sourceLabel = { exacta: 'Exacta (ajustada en el mapa)', gps: 'GPS de las visitas', pueblo: 'Aproximada (centro del pueblo)', sin_ubicacion: 'Sin ubicación' }[s.location_source];
+  const days = routeDays();
+  card.hidden = false;
+  card.innerHTML = `
+    <div class="map-card-head"><h3>${escapeHtml(s.name)}</h3>
+      <button type="button" class="skr-icon-btn" aria-label="Cerrar" onclick="selectMapStore(null)">✕</button></div>
+    <p class="map-note">${escapeHtml([s.chain, s.pueblo, s.region].filter(Boolean).join(' · '))}</p>
+    <dl class="map-facts">
+      <div><dt>Ruta</dt><dd>${stop ? `${stop.day} · #${stop.visit_order}` : 'Sin ruta'}</dd></div>
+      <div><dt>Visitas (${mapState.period} d)</dt><dd>${s.visits}</dd></div>
+      <div><dt>Última visita</dt><dd>${s.last_visit_at ? formatPrDate(s.last_visit_at, { dateStyle: 'medium' }) : 'Nunca'}</dd></div>
+      <div><dt>Cajas puestas</dt><dd>${s.cajas_puestas}</dd></div>
+      <div><dt>Para ordenar</dt><dd>${s.cajas_faltaron}</dd></div>
+      <div><dt>Respuestas pendientes</dt><dd>${s.replies_pending}</dd></div>
+    </dl>
+    <label class="map-move">Día de visita
+      <select onchange="setMapStopDay(${s.id}, this.value)">
+        ${stop ? '' : '<option value="" selected>Sin ruta</option>'}
+        ${days.map(d => `<option value="${d}" ${stop?.day === d ? 'selected' : ''}>${d}</option>`).join('')}
+        ${stop ? '<option value="">Quitar de la ruta</option>' : ''}
+      </select></label>
+    <p class="map-note">Ubicación: ${sourceLabel}</p>
+    ${mapState.movingStoreId === s.id
+      ? `<p class="map-note"><b>Arrastre el pin</b> a la ubicación correcta de la tienda.</p>
+         <button type="button" class="btn btn-outline btn-sm" onclick="mapState.movingStoreId = null; renderMap()">Cancelar</button>`
+      : `<button type="button" class="btn btn-outline btn-sm" onclick="startMoveStorePin(${s.id})">📍 Ajustar ubicación</button>`}`;
+}
+
+function selectMapStore(id) {
+  mapState.selectedStoreId = id;
+  if (id) {
+    const s = mapStore(id);
+    if (s?.lat) mapState.map.panTo([s.lat, s.lng]);
+  }
+  renderMap();
+  if (id && window.innerWidth < 900) document.getElementById('map-store-card').scrollIntoView({ behavior: 'smooth' });
+}
+
+function startMoveStorePin(id) {
+  const stop = mapState.draft.find(x => x.store_id === id);
+  if (stop && mapState.day !== 'Todos' && stop.day !== mapState.day) mapState.day = stop.day;
+  mapState.movingStoreId = id;
+  renderMap();
+  toast('Arrastre el pin de la tienda a su ubicación correcta.', 4000);
+}
+
+async function saveStoreLocation(id, latlng) {
+  try {
+    await apiPut(`/route-map/stores/${id}/location`, { latitude: latlng.lat, longitude: latlng.lng });
+    const s = mapStore(id);
+    s.lat = latlng.lat; s.lng = latlng.lng; s.location_source = 'exacta';
+    toast('Ubicación guardada');
+  } catch (err) {
+    toast('No se pudo guardar la ubicación: ' + err.message, 4500);
+  }
+  mapState.movingStoreId = null;
+  renderMap();
+}
+
+// Draft edits ------------------------------------------------------------
+
+function renumberDay(day) {
+  dayStops(mapState.draft, day).forEach((s, i) => { s.visit_order = i + 1; });
+}
+
+function moveMapStop(storeId, delta) {
+  const stop = mapState.draft.find(s => s.store_id === storeId);
+  const list = dayStops(mapState.draft, stop.day);
+  const i = list.indexOf(stop), j = i + delta;
+  if (j < 0 || j >= list.length) return;
+  [list[i].visit_order, list[j].visit_order] = [list[j].visit_order, list[i].visit_order];
+  renderMap();
+}
+
+function setMapStopDay(storeId, day) {
+  const stop = mapState.draft.find(s => s.store_id === storeId);
+  const oldDay = stop?.day;
+  if (!day) {
+    if (stop) mapState.draft = mapState.draft.filter(s => s !== stop);
+  } else if (stop) {
+    stop.day = day;
+    stop.visit_order = dayStops(mapState.draft, day).length + 1;  // goes last; reorder or optimize after
+  } else {
+    mapState.draft.push({ route_id: mapState.routeId, store_id: storeId, day, visit_order: dayStops(mapState.draft, day).length + 1 });
+  }
+  if (oldDay) renumberDay(oldDay);
+  if (day) renumberDay(day);
+  renderMap();
+}
+
+// Nearest-neighbour order starting from the current first stop, then 2-opt improvement.
+function optimizeMapDay(day) {
+  const stops = dayStops(mapState.draft, day);
+  const pts = stops.map(s => ({ stop: s, ...mapStore(s.store_id) })).filter(p => p.lat);
+  if (pts.length < 3) return;
+  const before = dayStats(mapState.draft, day).km;
+  const route = [pts[0]];
+  const rest = pts.slice(1);
+  while (rest.length) {
+    const last = route[route.length - 1];
+    let best = 0;
+    rest.forEach((p, i) => { if (kmBetween(last, p) < kmBetween(last, rest[best])) best = i; });
+    route.push(rest.splice(best, 1)[0]);
+  }
+  const length = r => r.slice(1).reduce((t, p, i) => t + kmBetween(r[i], p), 0);
+  let improved = true;
+  while (improved) {
+    improved = false;
+    for (let i = 1; i < route.length - 1; i++) {
+      for (let k = i + 1; k < route.length; k++) {
+        const candidate = [...route.slice(0, i), ...route.slice(i, k + 1).reverse(), ...route.slice(k + 1)];
+        if (length(candidate) + 0.01 < length(route)) { route.splice(0, route.length, ...candidate); improved = true; }
+      }
+    }
+  }
+  route.forEach((p, i) => { p.stop.visit_order = i + 1; });
+  renderMap();
+  const after = dayStats(mapState.draft, day).km;
+  toast(after < before - 0.5
+    ? `${day}: orden optimizado, ${Math.round(before)} → ${Math.round(after)} km. Revise y guarde.`
+    : `${day}: el orden actual ya es el más corto que se encontró.`, 4500);
+}
+
+function discardMapDraft() {
+  resetMapDraft();
+  renderMap();
+}
+
+async function saveMapDraft() {
+  try {
+    await apiPut(`/route-map/routes/${mapState.routeId}/stops`, {
+      stops: mapState.draft.map(s => ({ store_id: s.store_id, day: s.day, visit_order: s.visit_order })),
+    });
+    toast('Ruta guardada. Las mercaderistas verán el cambio en "Ruta de hoy".', 4000);
+    await loadMapaPage(true);
+  } catch (err) {
+    toast('No se pudo guardar: ' + err.message, 5000);
+  }
+}

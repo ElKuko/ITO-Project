@@ -10,7 +10,8 @@
   <title>Ito Merchandising</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="/css/style.css?v=20261216f">
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/css/style.css?v=20261217b">
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
 </head>
@@ -49,7 +50,8 @@
 
     <!-- Nav Tabs -->
     <nav class="nav-tabs">
-      <button data-page="visit" class="active" onclick="navigateTo('visit')">Visita Tienda</button>
+      <button data-page="mapa" id="nav-mapa" onclick="navigateTo('mapa')" style="display:none;">Mapa</button>
+      <button data-page="visit" id="nav-visit" class="active" onclick="navigateTo('visit')">Visita Tienda</button>
       <button data-page="chat" id="nav-chat" onclick="navigateTo('chat')">Chat<span class="nav-badge" id="chat-badge" hidden></span></button>
       <button data-page="dashboard" id="nav-dashboard" onclick="navigateTo('dashboard')" style="display:none;">Dashboard</button>
       <button data-page="pendientes" id="nav-pendientes" onclick="navigateTo('pendientes')" style="display:none;">Pendiente<span class="nav-badge" id="pendientes-badge" hidden></span></button>
@@ -281,6 +283,41 @@
           </div>
         </div>
 
+      </div>
+    </div>
+
+    <!-- ═══ Page: Mapa de rutas (admin) ═══ -->
+    <div id="page-mapa" class="page">
+      <div class="map-layout">
+        <div class="map-wrap">
+          <div id="route-map" role="region" aria-label="Mapa de rutas de Puerto Rico"></div>
+          <div class="map-legend" id="map-legend"></div>
+        </div>
+        <aside class="map-panel" id="map-panel" aria-label="Análisis de rutas">
+          <div class="map-controls">
+            <div class="map-control-row">
+              <label>Ruta <select id="map-route" onchange="onMapRouteChange(this.value)"></select></label>
+              <label>Color por
+                <select id="map-color" onchange="mapState.colorBy = this.value; renderMap()">
+                  <option value="day">Día de visita</option>
+                  <option value="faltaron">Cajas para ordenar</option>
+                  <option value="stale">Días sin visita</option>
+                </select>
+              </label>
+              <label>Período
+                <select id="map-period" onchange="mapState.period = parseInt(this.value, 10); loadMapaPage(true)">
+                  <option value="30">30 días</option><option value="90">90 días</option>
+                </select>
+              </label>
+            </div>
+            <div class="map-days" id="map-days" role="group" aria-label="Día"></div>
+          </div>
+          <div id="map-draft"></div>
+          <section class="map-card"><h3>Resumen por día</h3><div id="map-day-summary"></div>
+            <p class="map-note">Distancia aproximada entre tiendas (línea recta × 1.3). Horas = manejo a 40 km/h + 30 min por tienda.</p></section>
+          <section class="map-card" id="map-day-card"></section>
+          <section class="map-card" id="map-store-card" hidden></section>
+        </aside>
       </div>
     </div>
 
@@ -937,8 +974,9 @@
     </div>
   </div>
 
-  <script src="/js/api.js?v=20261216f"></script>
-  <script src="/js/app.js?v=20261216f"></script>
+  <script src="/vendor/leaflet/leaflet.js"></script>
+  <script src="/js/api.js?v=20261217b"></script>
+  <script src="/js/app.js?v=20261217b"></script>
   <script>
     // Register service worker for PWA
     if ('serviceWorker' in navigator) {

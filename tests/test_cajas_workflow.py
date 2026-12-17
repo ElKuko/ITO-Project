@@ -483,3 +483,43 @@ def test_route_chat_members_and_visit_route():
     assert next(x for x in client.get("/api/chat/routes", headers=merch1).json() if x["id"] == route_id)["unread"] >= 1
     assert client.post(f"/api/chat/routes/{route_id}/messages", headers=merch2,
                        json={"route_id": route_id, "text": "Faltó inventario", "message_type": "TEXT"}).status_code == 200
+
+
+def test_route_map_and_editing():
+    from backend.models import Route
+    merch, admin = login("merch1", "merch123"), login("admin", "admin123")
+    assert client.get("/api/route-map/", headers=merch).status_code == 403
+    data = client.get("/api/route-map/", headers=admin).json()
+    norte = next(r for r in data["routes"] if r["name"] == "Norte")
+    stops = [s for s in data["stops"] if s["route_id"] == norte["id"]]
+    assert len(stops) > 10
+    stores = {s["id"]: s for s in data["stores"]}
+    # Every routed store gets a location: exact, visit GPS or town center
+    assert all(stores[s["store_id"]]["lat"] for s in stops)
+    assert {stores[s["store_id"]]["location_source"] for s in stops} <= {"exacta", "gps", "pueblo"}
+
+    # Exact location from the map (must be in Puerto Rico)
+    sid = stops[0]["store_id"]
+    assert client.put(f"/api/route-map/stores/{sid}/location", headers=admin, json={"latitude": 40.7, "longitude": -74.0}).status_code == 400
+    assert client.put(f"/api/route-map/stores/{sid}/location", headers=admin, json={"latitude": 18.45, "longitude": -66.39}).status_code == 200
+    s = next(x for x in client.get("/api/route-map/", headers=admin).json()["stores"] if x["id"] == sid)
+    assert (s["lat"], s["location_source"]) == (18.45, "exacta")
+
+    # Move the first Lunes stop to Viernes (orders renumbered)
+    moved = [dict(x) for x in stops]
+    lunes = sorted([x for x in moved if x["day"] == "Lunes"], key=lambda x: x["visit_order"])
+    lunes[0]["day"], lunes[0]["visit_order"] = "Viernes", 999
+    r = client.put(f"/api/route-map/routes/{norte['id']}/stops", headers=admin,
+                   json={"stops": [{"store_id": x["store_id"], "day": x["day"], "visit_order": x["visit_order"]} for x in moved]})
+    assert r.status_code == 200, r.text
+    after = [x for x in client.get("/api/route-map/", headers=admin).json()["stops"] if x["route_id"] == norte["id"]]
+    assert sorted(x["visit_order"] for x in after if x["day"] == "Lunes") == list(range(1, len(lunes)))
+    v = sorted([x for x in after if x["day"] == "Viernes"], key=lambda x: x["visit_order"])
+    assert v[-1]["store_id"] == lunes[0]["store_id"] and v[-1]["visit_order"] == len(v)
+    # Bad input is rejected
+    bad = client.put(f"/api/route-map/routes/{norte['id']}/stops", headers=admin,
+                     json={"stops": [{"store_id": sid, "day": "Domingo", "visit_order": 1}]})
+    assert bad.status_code == 400
+    dup = client.put(f"/api/route-map/routes/{norte['id']}/stops", headers=admin,
+                     json={"stops": [{"store_id": sid, "day": "Lunes", "visit_order": 1}, {"store_id": sid, "day": "Martes", "visit_order": 1}]})
+    assert dup.status_code == 400

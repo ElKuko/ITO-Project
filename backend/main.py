@@ -10,7 +10,7 @@ from sqlalchemy import inspect, text
 
 from .database import engine, Base, SessionLocal
 from .models import SKU, User, Store
-from .routers import auth, stores, skus, approvals, visits, dashboard, users, routes, notifications, chat, annotations, reports, work_items, sellers
+from .routers import auth, stores, skus, approvals, visits, dashboard, users, routes, notifications, chat, annotations, reports, work_items, sellers, route_map
 
 # Create all tables
 Base.metadata.create_all(bind=engine)
@@ -187,6 +187,7 @@ app.include_router(reports.router)
 app.include_router(work_items.router)
 app.include_router(sellers.visit_router)
 app.include_router(sellers.followup_router)
+app.include_router(route_map.router)
 
 @app.get("/api/health")
 def health_check():
