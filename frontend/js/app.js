@@ -1908,7 +1908,7 @@ async function refreshDashboard() {
     document.getElementById('stat-pending-reply').textContent = t.visits_pending_reply;
     document.getElementById('stat-nsc').textContent = t.no_se_compra;
     // The "No se compra" filter stays on when the date/region filters change: it narrows whatever is loaded
-    cajasDashboard = { rows: report.rows, qs, expanded: null, nscOnly: cajasDashboard.nscOnly };
+    cajasDashboard = { rows: report.rows, qs, expanded: null, nscOnly: cajasDashboard.nscOnly, programStart: cajasDashboard.programStart };
     renderCajasStores();
   } catch (err) {
     listEl.innerHTML = `<p class="meta">No se pudo cargar el dashboard: ${escapeHtml(err.message)}</p>`;
@@ -2030,6 +2030,128 @@ function toggleCajasStore(storeId) {
   renderCajasStores();
 }
 
+// ── Weekly chart in a store's detail ───────────────────────────────────────
+// One column per week (Monday–Sunday, Puerto Rico time): cajas puestas stacked under
+// cajas para ordenar. Weeks without a visit stay on the axis, empty, marked "sin visita".
+// The timeline runs from the dashboard's date filter, or else from the week of the first
+// submitted visit in the app, to the current week, so every store shares the same weeks.
+
+const prYmd = date => new Intl.DateTimeFormat('en-CA', { timeZone: PR_TIME_ZONE }).format(new Date(date));  // YYYY-MM-DD
+
+function weekStart(ymd) {  // Monday of that week, as YYYY-MM-DD
+  const [y, m, d] = ymd.split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d));
+  t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7));
+  return t.toISOString().slice(0, 10);
+}
+
+function addDays(ymd, n) {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d + n));
+  return t.toISOString().slice(0, 10);
+}
+
+function shortDay(ymd, withYear = false) {
+  const [y, m, d] = ymd.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('es-PR', { timeZone: 'UTC', day: 'numeric', month: 'short', ...(withYear ? { year: 'numeric' } : {}) }).replace('.', '');
+}
+
+// The first day with a submitted visit anywhere in the app (cached for the session).
+async function cajasProgramStart() {
+  if (cajasDashboard.programStart !== undefined) return cajasDashboard.programStart;
+  try {
+    const byDate = await apiGet('/reports/cajas?group_by=date');
+    cajasDashboard.programStart = byDate.rows.map(r => r.key).sort()[0] || null;
+  } catch (err) {
+    cajasDashboard.programStart = null;
+  }
+  return cajasDashboard.programStart;
+}
+
+function weeklyCajasChart(visitRows, programStart) {
+  const params = new URLSearchParams(cajasDashboard.qs);
+  const today = prYmd(new Date());
+  const visitDays = visitRows.map(v => prYmd(v.last_visit_at));
+  const from = params.get('date_from') || programStart || visitDays.sort()[0] || today;
+  const to = [params.get('date_to') || today, today].sort()[0];
+  const weeks = [];
+  for (let w = weekStart(from); w <= weekStart(to) && weeks.length < 260; w = addDays(w, 7)) {
+    weeks.push({ start: w, visits: 0, p: 0, f: 0 });
+  }
+  const byStart = Object.fromEntries(weeks.map(w => [w.start, w]));
+  visitRows.forEach(v => {
+    const w = byStart[weekStart(prYmd(v.last_visit_at))];
+    if (!w) return;
+    w.visits += 1; w.p += v.cajas_puestas; w.f += v.cajas_faltaron;
+  });
+  if (!weeks.length) return '';
+  const max = Math.max(1, ...weeks.map(w => w.p + w.f));
+  const step = max <= 5 ? 1 : max <= 10 ? 2 : max <= 25 ? 5 : max <= 50 ? 10 : Math.pow(10, Math.floor(Math.log10(max))) * (max / Math.pow(10, Math.floor(Math.log10(max))) > 5 ? 2 : 1);
+  const top = Math.ceil(max / step) * step;
+  const ticks = [];
+  for (let t = 0; t <= top; t += step) ticks.push(t);
+  const visited = weeks.filter(w => w.visits).length;
+  const pct = v => `${(v / top) * 100}%`;
+  const range = w => `${shortDay(w.start)} – ${shortDay(addDays(w.start, 6), true)}`;
+  const tip = w => w.visits
+    ? `Semana del ${range(w)} · ${w.visits} visita${w.visits === 1 ? '' : 's'} · ${w.p} puestas · ${w.f} para ordenar`
+    : `Semana del ${range(w)} · sin visita`;
+  const cols = weeks.map((w, i) => {
+    const firstOfYear = i === 0 || w.start.slice(0, 4) !== weeks[i - 1].start.slice(0, 4);
+    return `<button type="button" class="wk-col ${w.visits ? '' : 'is-empty'}" aria-label="${tip(w)}" data-tip="${tip(w)}">
+      <span class="wk-plot">
+        ${w.visits && w.p + w.f ? `<span class="wk-total" style="bottom:${pct(w.p + w.f)}">${w.p + w.f}</span>` : ''}
+        ${w.visits ? `<span class="wk-stack" style="height:${pct(w.p + w.f)}">
+            ${w.f ? `<span class="wk-seg wk-f" style="flex:${w.f}"></span>` : ''}
+            ${w.p ? `<span class="wk-seg wk-p" style="flex:${w.p}"></span>` : ''}</span>
+          ${w.p + w.f === 0 ? '<span class="wk-zero" title="Visita sin cajas"></span>' : ''}`
+          : '<span class="wk-none" aria-hidden="true"></span>'}
+      </span>
+      <span class="wk-label">${shortDay(w.start, firstOfYear && weeks.length > 1 && i > 0)}</span>
+      <span class="wk-sub">${w.visits ? `${w.visits} visita${w.visits === 1 ? '' : 's'}` : 'sin visita'}</span>
+    </button>`;
+  }).join('');
+  return `
+    <section class="wk-chart" aria-label="Cajas por semana">
+      <div class="wk-head">
+        <div><strong>Cajas por semana</strong>
+          <span class="meta">${visited} de ${weeks.length} semana${weeks.length === 1 ? '' : 's'} con visita</span></div>
+        <div class="cajas-legend" aria-hidden="true">
+          <span><span class="cajas-swatch cajas-swatch-p"></span>Puestas</span>
+          <span><span class="cajas-swatch cajas-swatch-f"></span>Para ordenar</span>
+        </div>
+      </div>
+      <div class="wk-body">
+        <div class="wk-axis" aria-hidden="true">${ticks.map(t => `<span style="bottom:${pct(t)}">${t}</span>`).join('')}</div>
+        <div class="wk-scroll" tabindex="0" aria-label="Semanas; deslice para ver más">
+          <div class="wk-cols"><div class="wk-grid" aria-hidden="true">${ticks.map(t => `<span style="bottom:${pct(t)}"></span>`).join('')}</div>${cols}</div>
+        </div>
+      </div>
+      <p class="wk-tip" role="status" aria-live="polite"></p>
+      <details class="wk-table"><summary>Ver tabla</summary>
+        <table class="cajas-table"><thead><tr><th scope="col">Semana</th><th scope="col" class="num">Visitas</th><th scope="col" class="num">Puestas</th><th scope="col" class="num">Para ordenar</th></tr></thead>
+        <tbody>${[...weeks].reverse().map(w => `<tr class="${w.visits ? '' : 'wk-row-empty'}"><td>${range(w)}</td>
+          <td class="num">${w.visits || '—'}</td><td class="num">${w.visits ? w.p : '—'}</td><td class="num">${w.visits ? w.f : '—'}</td></tr>`).join('')}</tbody></table>
+      </details>
+    </section>`;
+}
+
+// Hover/tap on a week shows its numbers under the chart; the newest weeks start in view.
+document.addEventListener('pointerover', e => {
+  const col = e.target.closest?.('.wk-col');
+  if (col) col.closest('.wk-chart').querySelector('.wk-tip').textContent = col.dataset.tip;
+});
+document.addEventListener('focusin', e => {
+  const col = e.target.closest?.('.wk-col');
+  if (col) col.closest('.wk-chart').querySelector('.wk-tip').textContent = col.dataset.tip;
+});
+new MutationObserver(() => {
+  document.querySelectorAll('.wk-scroll:not([data-scrolled])').forEach(el => {
+    el.dataset.scrolled = '1';
+    el.scrollLeft = el.scrollWidth;
+  });
+}).observe(document.documentElement, { childList: true, subtree: true });
+
 async function loadCajasStoreDetail(storeId) {
   const el = document.getElementById(`cajas-detail-${storeId}`);
   try {
@@ -2038,10 +2160,11 @@ async function loadCajasStoreDetail(storeId) {
       apiGet(`/reports/cajas?group_by=sku&store_id=${storeId}${qs}`),
       apiGet(`/reports/cajas?group_by=visit&store_id=${storeId}${qs}`),
     ]);
+    const firstDay = await cajasProgramStart();
     if (cajasDashboard.expanded !== storeId || !el.isConnected) return;
     const skus = [...bySku.rows].sort((a, b) => b.cajas_faltaron - a.cajas_faltaron || b.cajas_puestas - a.cajas_puestas);
     const visits = [...byVisit.rows].sort((a, b) => (b.last_visit_at || '').localeCompare(a.last_visit_at || ''));
-    el.innerHTML = `
+    el.innerHTML = weeklyCajasChart(byVisit.rows, firstDay) + `
       <table class="cajas-table">
         <thead><tr><th scope="col">SKU</th><th scope="col" class="num">Puestas</th><th scope="col" class="num">Para ordenar</th></tr></thead>
         <tbody>${skus.map(s => !s.sku_records ? `<tr class="cajas-nsc-row">

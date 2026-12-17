@@ -4955,3 +4955,38 @@ button.skr-pair-photo { width: 100%; padding: 0; border: none; cursor: pointer; 
 .cajas-filter-chip button { margin-left: auto; min-height: 32px; padding: 4px 12px; border: 1px solid #8E3B2A; border-radius: 8px;
   background: #fff; color: #8E3B2A; font: inherit; font-size: 13px; cursor: pointer; }
 .cajas-nsc-row td { color: #8E3B2A; }
+
+/* Dashboard: weekly cajas chart in a store's detail */
+.wk-chart { --wk-h: 150px; margin: 4px 0 16px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
+.wk-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; margin-bottom: 10px; }
+.wk-head strong { font-size: 15px; margin-right: 8px; }
+.wk-head .cajas-legend { margin: 0; }
+.wk-body { display: flex; align-items: flex-start; }
+.wk-axis { position: relative; flex: none; width: 30px; height: var(--wk-h); margin-top: 18px; }
+.wk-axis span { position: absolute; right: 6px; transform: translateY(50%); font-size: 11px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.wk-scroll { flex: 1; min-width: 0; overflow-x: auto; padding-bottom: 4px; }
+.wk-scroll:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.wk-cols { position: relative; display: flex; gap: 2px; min-width: 100%; width: max-content; padding-top: 18px; }
+.wk-grid { position: absolute; left: 0; right: 0; top: 18px; height: var(--wk-h); pointer-events: none; }
+.wk-grid span { position: absolute; left: 0; right: 0; border-top: 1px solid #ECEEF1; }
+.wk-grid span:first-child { border-top-color: #C8CCD2; }
+.wk-col { flex: 1 0 44px; display: flex; flex-direction: column; align-items: center; padding: 0 0 4px; border: none; border-radius: 6px;
+  background: none; font: inherit; cursor: default; color: inherit; }
+.wk-col:hover, .wk-col:focus-visible { background: #F1F3F6; outline: none; }
+.wk-plot { position: relative; width: 100%; height: var(--wk-h); display: flex; justify-content: center; align-items: flex-end; }
+.wk-stack { width: 20px; display: flex; flex-direction: column; gap: 2px; min-height: 0; }
+.wk-seg { display: block; min-height: 3px; }
+.wk-seg:first-child { border-radius: 4px 4px 0 0; }
+.wk-p { background: #1F4FA8; }
+.wk-f { background: #C4612C; }
+.wk-total { position: absolute; transform: translateY(-2px); font-size: 11px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.wk-zero { width: 20px; height: 3px; background: #9AA0A6; border-radius: 2px; }
+.wk-none { width: 20px; height: 0; border-top: 2px dotted #C8CCD2; }
+.wk-label { margin-top: 6px; font-size: 11px; font-weight: 600; white-space: nowrap; color: var(--text); }
+.wk-sub { font-size: 10px; color: var(--text-secondary); white-space: nowrap; }
+.wk-col.is-empty .wk-label { color: var(--text-secondary); font-weight: 500; }
+.wk-col.is-empty .wk-sub { font-style: italic; }
+.wk-tip { min-height: 18px; margin: 6px 0 0 30px; font-size: 13px; color: var(--text-secondary); }
+.wk-table summary { cursor: pointer; font-size: 13px; color: var(--primary); margin-top: 4px; }
+.wk-table .cajas-table { margin-top: 6px; }
+.wk-row-empty td { color: var(--text-secondary); font-style: italic; }
