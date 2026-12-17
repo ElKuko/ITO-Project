@@ -153,6 +153,12 @@ def seed_ruta_norte():
         print(f"  Created route: Norte")
     else:
         print(f"  Found existing route: Norte")
+    # Ruta Norte belongs to Michael Rivera (the base demo seed creates the route first with another user)
+    if route.merchandiser_id != merchandiser.id:
+        db.query(Route).filter(Route.merchandiser_id == merchandiser.id, Route.id != route.id).update(
+            {"merchandiser_id": None})
+        route.merchandiser_id = merchandiser.id
+        print(f"  Assigned route Norte to Michael Rivera")
 
     # 3. Create stores and route stops
     stores_created = 0
