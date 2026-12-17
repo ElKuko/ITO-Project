@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
-  <link rel="stylesheet" href="/css/style.css?v=20261217d">
+  <link rel="stylesheet" href="/css/style.css?v=20261217e">
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
 </head>
@@ -373,6 +373,7 @@
 
         <!-- Filters -->
         <div class="filters-bar">
+          <input type="search" id="filter-store-search" class="store-search" placeholder="Buscar tienda…" aria-label="Buscar tienda por nombre" oninput="renderCajasStores()" autocomplete="off">
           <select id="filter-region" onchange="refreshDashboard()">
             <option value="">Todas las Regiones</option>
           </select>
@@ -411,30 +412,13 @@
           </button>
         </div>
 
-        <!-- Notas de Oficina Central (per store) -->
-        <section class="card notes-admin" aria-labelledby="notes-admin-title">
-          <h3 id="notes-admin-title" style="margin:0;">Notas de Oficina Central</h3>
-          <p class="meta" style="margin:2px 0 12px;">Mensajes para una tienda. El mercaderista los ve en la pantalla Secciones de cada visita a esa tienda hasta que usted los borre.</p>
-          <label class="notes-store-label" for="notes-store">Tienda</label>
-          <select id="notes-store" onchange="selectNotesStore(this.value)"></select>
-          <div id="notes-with" class="notes-with"></div>
-          <div id="notes-panel" hidden>
-            <label class="notes-store-label" for="notes-new">Nuevo mensaje</label>
-            <textarea id="notes-new" rows="3" maxlength="2000" placeholder="Ej.: Favor de verificar con el gerente si ya se autorizó el espacio adicional para congelados."></textarea>
-            <div class="notes-actions">
-              <button type="button" class="btn btn-primary" onclick="createStoreNote(true)">Publicar</button>
-              <button type="button" class="btn btn-outline" onclick="createStoreNote(false)">Guardar borrador</button>
-            </div>
-            <div id="notes-list" class="notes-list" aria-live="polite"></div>
-          </div>
-        </section>
-
         <!-- By store -->
         <div class="card">
           <div class="cajas-store-head">
             <div>
               <h3 style="margin:0;">Cajas por Tienda</h3>
-              <p class="meta" style="margin:2px 0 0;">Toque una tienda para ver sus SKUs y visitas.</p>
+              <p class="meta" style="margin:2px 0 0;">Toque una tienda para ver sus SKUs y visitas. Use <b>📝 Notas</b> para dejarle mensajes al mercaderista.</p>
+              <p class="meta cajas-search-count" id="cajas-search-count" aria-live="polite"></p>
             </div>
             <label class="cajas-sort">Ordenar
               <select id="cajas-sort" onchange="renderCajasStores()">
@@ -750,6 +734,28 @@
   </div>
 
   <!-- SKU Modal -->
+  <div id="modal-notes" class="modal" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="modal-notes-title">
+    <div class="modal-content notes-modal">
+      <div class="modal-header">
+        <div>
+          <h3 id="modal-notes-title">Notas de Oficina Central</h3>
+          <p class="meta" id="modal-notes-store" style="margin:2px 0 0;"></p>
+        </div>
+        <button class="modal-close" aria-label="Cerrar" onclick="closeNotesModal()">&times;</button>
+      </div>
+      <div class="notes-modal-body">
+        <p class="meta" style="margin:0 0 8px;">El mercaderista ve las notas publicadas en la pantalla Secciones de cada visita a esta tienda, hasta que usted las borre.</p>
+        <label class="notes-store-label" for="notes-new">Nuevo mensaje</label>
+        <textarea id="notes-new" rows="3" maxlength="2000" placeholder="Ej.: Favor de verificar con el gerente si ya se autorizó el espacio adicional para congelados."></textarea>
+        <div class="notes-actions">
+          <button type="button" class="btn btn-primary" onclick="createStoreNote(true)">Publicar</button>
+          <button type="button" class="btn btn-outline" onclick="createStoreNote(false)">Guardar borrador</button>
+        </div>
+        <div id="notes-list" class="notes-list" aria-live="polite"></div>
+      </div>
+    </div>
+  </div>
+
   <div id="modal-sku" class="modal" style="display:none;">
     <div class="modal-content">
       <div class="modal-header">
@@ -1009,8 +1015,8 @@
   </div>
 
   <script src="/vendor/leaflet/leaflet.js"></script>
-  <script src="/js/api.js?v=20261217d"></script>
-  <script src="/js/app.js?v=20261217d"></script>
+  <script src="/js/api.js?v=20261217e"></script>
+  <script src="/js/app.js?v=20261217e"></script>
   <script>
     // Register service worker for PWA
     if ('serviceWorker' in navigator) {

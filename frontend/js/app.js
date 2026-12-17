@@ -1805,7 +1805,7 @@ function updateImageTransform() {
 // ══════════════════════════════════════════════════════════════════════════
 
 async function loadDashboardPage() {
-  loadNotesAdmin();
+  await loadNotesSummary();
   try {
     const regions = await apiGet('/dashboard/regions');
     const regionFilter = document.getElementById('filter-region');
@@ -1950,16 +1950,35 @@ function commBadges(r, perVisit = false) {
   return `<span class="comm-chips">${chip}</span>`;
 }
 
+const searchKey = t => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
 function renderCajasStores() {
   const listEl = document.getElementById('cajas-store-list');
-  const rows = sortCajasRows(cajasDashboard.rows, document.getElementById('cajas-sort').value);
+  const query = searchKey(document.getElementById('filter-store-search')?.value.trim());
+  const matches = text => !query || query.split(/\s+/).every(w => searchKey(text).includes(w));
+  const rows = sortCajasRows(cajasDashboard.rows, document.getElementById('cajas-sort').value)
+    .filter(r => matches(`${r.label} ${r.region || ''}`));
+  // While searching, also list matching stores without visits in this period (to leave them notes)
+  const withData = new Set(cajasDashboard.rows.map(r => r.key));
+  const others = query ? notesAdmin.allStores
+    .filter(s => !withData.has(s.id) && matches(`${s.name} ${s.pueblo || ''} ${s.region || ''}`))
+    .sort((a, b) => a.name.localeCompare(b.name, 'es')) : [];
+  const countEl = document.getElementById('cajas-search-count');
+  if (countEl) countEl.textContent = query ? `${rows.length} de ${cajasDashboard.rows.length} tiendas con visitas` : '';
+  const othersHtml = others.length ? `
+    <p class="meta cajas-others-title">Sin visitas en este período (${others.length})</p>
+    ${others.map(s => `<div class="cajas-store cajas-store-empty"><div class="cajas-store-top">
+      <div class="cajas-store-row"><div class="cajas-store-name"><strong>${escapeHtml(s.name)}</strong><span>${escapeHtml(s.region || '')} · sin visitas enviadas</span></div></div>
+      ${notesButton(s.id, s.name)}</div></div>`).join('')}` : '';
   if (!rows.length) {
-    listEl.innerHTML = '<p class="meta">No hay visitas enviadas con estos filtros.</p>';
+    listEl.innerHTML = (query ? `<p class="meta">Ninguna tienda con visitas coincide con "${escapeHtml(document.getElementById('filter-store-search').value.trim())}".</p>`
+      : '<p class="meta">No hay visitas enviadas con estos filtros.</p>') + othersHtml;
     return;
   }
   const max = Math.max(...rows.map(r => r.placement_opportunity));
   listEl.innerHTML = rows.map(r => `
     <div class="cajas-store ${cajasDashboard.expanded === r.key ? 'is-open' : ''}">
+      <div class="cajas-store-top">
       <button type="button" class="cajas-store-row" aria-expanded="${cajasDashboard.expanded === r.key}" onclick="toggleCajasStore(${r.key})">
         <div class="cajas-store-name">
           <strong>${escapeHtml(r.label || 'Tienda ' + r.key)}</strong>
@@ -1972,8 +1991,10 @@ function renderCajasStores() {
         </div>
         ${cajasBar(r.cajas_puestas, r.cajas_faltaron, max, r.label || '')}
       </button>
+      ${notesButton(r.key, r.label || 'Tienda ' + r.key)}
+      </div>
       <div class="cajas-store-detail" id="cajas-detail-${r.key}">${cajasDashboard.expanded === r.key ? '<p class="meta">Cargando SKUs…</p>' : ''}</div>
-    </div>`).join('');
+    </div>`).join('') + othersHtml;
   if (cajasDashboard.expanded) loadCajasStoreDetail(cajasDashboard.expanded);
 }
 
@@ -2218,50 +2239,41 @@ async function loadOfficeNotes() {
   }
 }
 
-// Admin dashboard: manage a store's notes.
-let notesAdmin = { storeId: null, stores: [], summary: {}, notes: [], editingId: null };
+// Admin dashboard: each store row has a "Notas" button that opens the store's notes.
+let notesAdmin = { storeId: null, storeName: '', summary: {}, notes: [], editingId: null, allStores: [] };
 
-async function loadNotesAdmin() {
+async function loadNotesSummary() {
   try {
-    const [stores, summary] = await Promise.all([apiGet('/stores/'), apiGet('/store-notes/summary')]);
-    notesAdmin.stores = stores.sort((a, b) => a.name.localeCompare(b.name, 'es'));
+    const [summary, stores] = await Promise.all([apiGet('/store-notes/summary'), apiGet('/stores/')]);
     notesAdmin.summary = summary;
-  } catch (err) {
-    document.getElementById('notes-with').innerHTML = `<p class="meta">No se pudieron cargar las notas: ${escapeHtml(err.message)}</p>`;
-    return;
-  }
-  renderNotesStoreSelect();
-  if (notesAdmin.storeId) await loadStoreNotes();
+    notesAdmin.allStores = stores;
+  } catch (err) { /* buttons show without counts */ }
 }
 
-function notesCountLabel(sid) {
-  const s = notesAdmin.summary[sid];
-  if (!s) return '';
-  const parts = [s.publicadas && `${s.publicadas} publicada${s.publicadas === 1 ? '' : 's'}`,
-                 s.borradores && `${s.borradores} borrador${s.borradores === 1 ? '' : 'es'}`].filter(Boolean);
-  return parts.join(', ');
+function notesButton(storeId, storeName) {
+  const s = notesAdmin.summary[storeId];
+  const pub = s?.publicadas || 0, drafts = s?.borradores || 0;
+  const label = pub ? `Notas (${pub})` : 'Notas';
+  const title = [pub && `${pub} publicada${pub === 1 ? '' : 's'}`, drafts && `${drafts} borrador${drafts === 1 ? '' : 'es'}`].filter(Boolean).join(', ') || 'Sin notas';
+  return `<button type="button" class="notes-btn ${pub ? 'has-notes' : ''}" onclick="openNotesModal(${storeId}, '${escapeHtml(storeName).replace(/'/g, '&#39;')}')"
+    title="${title}" aria-label="Notas de Oficina Central para ${escapeHtml(storeName)}: ${title}">📝 ${label}${drafts ? '<span class="notes-draft-dot" aria-hidden="true"></span>' : ''}</button>`;
 }
 
-function renderNotesStoreSelect() {
-  const sel = document.getElementById('notes-store');
-  const withNotes = notesAdmin.stores.filter(s => notesAdmin.summary[s.id]);
-  const opt = s => `<option value="${s.id}" ${s.id === notesAdmin.storeId ? 'selected' : ''}>${escapeHtml(s.name)}${notesCountLabel(s.id) ? ` · ${notesCountLabel(s.id)}` : ''}</option>`;
-  sel.innerHTML = '<option value="">Seleccione una tienda…</option>' +
-    (withNotes.length ? `<optgroup label="Con notas">${withNotes.map(opt).join('')}</optgroup>` : '') +
-    `<optgroup label="Todas las tiendas">${notesAdmin.stores.filter(s => !notesAdmin.summary[s.id]).map(opt).join('')}</optgroup>`;
-  document.getElementById('notes-with').innerHTML = withNotes.length
-    ? `<p class="meta" style="margin:8px 0 4px;">Tiendas con notas activas:</p><div class="notes-chips">${withNotes.map(s =>
-        `<button type="button" class="notes-chip ${s.id === notesAdmin.storeId ? 'is-active' : ''}" onclick="selectNotesStore(${s.id})">${escapeHtml(s.name)} <span>${notesCountLabel(s.id)}</span></button>`).join('')}</div>`
-    : '<p class="meta" style="margin:8px 0 0;">Ninguna tienda tiene notas todavía.</p>';
-}
-
-async function selectNotesStore(value) {
-  notesAdmin.storeId = value ? parseInt(value, 10) : null;
+async function openNotesModal(storeId, storeName) {
+  notesAdmin.storeId = storeId;
+  notesAdmin.storeName = storeName;
   notesAdmin.editingId = null;
-  document.getElementById('notes-store').value = value || '';
-  renderNotesStoreSelect();
-  document.getElementById('notes-panel').hidden = !notesAdmin.storeId;
-  if (notesAdmin.storeId) await loadStoreNotes();
+  document.getElementById('modal-notes-store').textContent = storeName;
+  document.getElementById('notes-new').value = '';
+  document.getElementById('notes-list').innerHTML = '<p class="meta">Cargando…</p>';
+  document.getElementById('modal-notes').style.display = 'flex';
+  document.getElementById('notes-new').focus();
+  await loadStoreNotes();
+}
+
+function closeNotesModal() {
+  closeModal('modal-notes');
+  notesAdmin.storeId = null;
 }
 
 async function loadStoreNotes() {
@@ -2309,7 +2321,7 @@ function renderStoreNotes() {
 async function refreshNotesAfterChange(msg) {
   toast(msg);
   try { notesAdmin.summary = await apiGet('/store-notes/summary'); } catch (e) { /* counts only */ }
-  renderNotesStoreSelect();
+  if (document.getElementById('cajas-store-list')) renderCajasStores();
   await loadStoreNotes();
 }
 

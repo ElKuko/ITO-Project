@@ -4913,15 +4913,12 @@ button.skr-pair-photo { width: 100%; padding: 0; border: none; cursor: pointer; 
 .office-note + .office-note { margin-top: 8px; }
 .office-note-meta { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: #5f6368; }
 .office-note-text, .note-text { margin: 0; font-size: 15px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
-.notes-admin { margin-bottom: 16px; }
+.notes-modal { max-width: 620px; }
+.notes-modal .modal-header { align-items: flex-start; }
+.notes-modal-body { padding: 0 20px 20px; }
+.notes-modal textarea { width: 100%; padding: 10px; border: 1px solid var(--border); border-radius: 8px; font: inherit; font-size: 16px; resize: vertical; min-height: 80px; }
 .notes-store-label { display: block; font-size: 13px; color: #5f6368; margin: 8px 0 4px; }
-.notes-admin select, .notes-admin textarea { width: 100%; padding: 10px; border: 1px solid var(--border); border-radius: 8px; font: inherit; font-size: 16px; background: #fff; }
-.notes-admin textarea { resize: vertical; min-height: 80px; }
 .notes-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-.notes-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.notes-chip { border: 1px solid var(--border); background: #fff; border-radius: 16px; padding: 6px 12px; font-size: 13px; cursor: pointer; }
-.notes-chip span { color: #5f6368; }
-.notes-chip.is-active { border-color: #1a73e8; background: #e8f0fe; }
 .notes-list { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; }
 .note-item { border: 1px solid var(--border); border-left: 4px solid #34a853; border-radius: 8px; padding: 10px 12px; }
 .note-item.is-draft { border-left-color: #9aa0a6; background: #f8f9fa; }
@@ -4930,3 +4927,19 @@ button.skr-pair-photo { width: 100%; padding: 0; border: none; cursor: pointer; 
 .note-status.is-draft { color: #3c4043; background: #e8eaed; }
 .note-meta { font-size: 12px; color: #5f6368; }
 .note-delete { color: #b3261e; }
+
+/* Dashboard: store search + notes button per store */
+.filters-bar input.store-search { flex: 1 1 220px; min-width: 180px; font-size: 16px; padding: 8px 12px 8px 34px; border-radius: 8px;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%235f6368' stroke-width='2.5'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-4-4'/%3E%3C/svg%3E") no-repeat 11px center; }
+.cajas-search-count { margin: 2px 0 0; font-weight: 600; color: #1a73e8; }
+.cajas-search-count:empty { display: none; }
+.cajas-store-top { display: flex; align-items: flex-start; gap: 8px; }
+.cajas-store-top > .cajas-store-row { flex: 1; min-width: 0; }
+.notes-btn { position: relative; flex: none; margin-top: 10px; min-height: 36px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px;
+  background: #fff; font: inherit; font-size: 13px; color: var(--text); cursor: pointer; white-space: nowrap; }
+.notes-btn:hover { background: var(--bg); }
+.notes-btn.has-notes { border-color: #1a73e8; background: #e8f0fe; color: #174ea6; font-weight: 600; }
+.notes-draft-dot { position: absolute; top: -4px; right: -4px; width: 10px; height: 10px; border-radius: 50%; background: #9aa0a6; border: 2px solid #fff; }
+.cajas-others-title { margin: 14px 0 0; font-weight: 600; }
+.cajas-store-empty .cajas-store-row { cursor: default; }
+.cajas-store-empty .cajas-store-row:hover { background: none; }
