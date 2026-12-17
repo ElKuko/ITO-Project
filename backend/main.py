@@ -146,6 +146,34 @@ def fill_bhi_ids():
 
 fill_bhi_ids()
 
+
+def apply_data_updates():
+    """One-time data changes (e.g. a new route sheet): each runs once per database, so later
+    edits made in the app (e.g. on the Mapa) are not overwritten on the next restart."""
+    from .models import DataUpdate
+    updates = [
+        ("ruta_centro_norte_2026_12", lambda db: __import__("scripts.seed_ruta_norte", fromlist=["x"]).sync_ruta_centro_norte(db)),
+    ]
+    db = SessionLocal()
+    try:
+        if not db.query(User).count():
+            return
+        for name, run in updates:
+            if db.get(DataUpdate, name):
+                continue
+            print(f"Applying data update: {name}")
+            run(db)
+            db.add(DataUpdate(name=name))
+            db.commit()
+    except Exception as e:
+        db.rollback()
+        print(f"Data update failed: {e}")
+    finally:
+        db.close()
+
+
+apply_data_updates()
+
 app = FastAPI(
     title="Ito Merchandising API",
     description="Shelf audit and store visit management for Ito merchandisers in Puerto Rico",

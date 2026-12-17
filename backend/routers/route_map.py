@@ -16,7 +16,7 @@ from ..models import Route, RouteStop, SellerMessage, Store, StoreVisit, User, V
 
 router = APIRouter(prefix="/api/route-map", tags=["route-map"])
 
-DAYS = ("Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado")
+from ..route_days import ROUTE_DAYS as DAYS, anchor_for, pr_today, week_letter
 
 # Approximate town centers (municipio downtowns), used until a store has an exact location
 # or GPS from visits.
@@ -38,6 +38,8 @@ TOWN_CENTERS = {
     "toa alta": (18.3883, -66.2482), "toa baja": (18.4441, -66.2546), "trujillo alto": (18.3547, -66.0074),
     "utuado": (18.2655, -66.7005), "vega alta": (18.4122, -66.3313), "vega baja": (18.4444, -66.3876),
     "yauco": (18.0350, -66.8499),
+    # Communities used as "pueblo" on route sheets
+    "levittown": (18.4426, -66.1786), "hato tejas": (18.3957, -66.1845),
 }
 PR_BOUNDS = (17.8, 18.6, -67.4, -65.2)  # lat min/max, lng min/max: ignore GPS outside Puerto Rico
 
@@ -125,7 +127,8 @@ def route_map(days: int = 30, db: Session = Depends(get_db), current_user: User 
     return {
         "days": list(DAYS),
         "period_days": days,
-        "routes": [{"id": r.id, "name": r.name, "merchandiser": r.merchandiser.full_name if r.merchandiser else None}
+        "routes": [{"id": r.id, "name": r.name, "merchandiser": r.merchandiser.full_name if r.merchandiser else None,
+                    "this_week": week_letter(r.alt_week_anchor, pr_today())}
                    for r in routes],
         "stops": [{"route_id": st.route_id, "store_id": st.store_id, "day": st.day, "visit_order": st.visit_order}
                   for st in stops],
@@ -168,6 +171,25 @@ def save_route_stops(route_id: int, req: RouteStopsIn, db: Session = Depends(get
             db.add(RouteStop(route_id=route_id, store_id=s.store_id, day=day, visit_order=n))
     db.commit()
     return {"route_id": route_id, "stops": len(req.stops)}
+
+
+class AltWeekIn(BaseModel):
+    this_week: str  # "A" | "B"
+
+
+@router.put("/routes/{route_id}/alt-week")
+def set_alt_week(route_id: int, req: AltWeekIn, db: Session = Depends(get_db),
+                 current_user: User = Depends(get_current_user)):
+    """Say whether the current week is an "A" or a "B" week for days that alternate."""
+    _admin(current_user)
+    if req.this_week not in ("A", "B"):
+        raise HTTPException(status_code=400, detail="Use A o B")
+    route = db.query(Route).filter(Route.id == route_id).first()
+    if not route:
+        raise HTTPException(status_code=404, detail="Ruta no encontrada")
+    route.alt_week_anchor = anchor_for(req.this_week, pr_today())
+    db.commit()
+    return {"route_id": route.id, "this_week": week_letter(route.alt_week_anchor, pr_today())}
 
 
 class LocationIn(BaseModel):

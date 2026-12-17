@@ -54,7 +54,8 @@ def get_my_route_today(
     current_user: User = Depends(get_current_user),
 ):
     """Get today's scheduled stores for the current merchandiser with completion status."""
-    today = date.today()
+    from ..route_days import days_on, pr_today
+    today = pr_today()
     day_name = DAYS_SPANISH[today.weekday()]
 
     route = db.query(Route).options(
@@ -74,8 +75,12 @@ def get_my_route_today(
             "total_count": 0,
         }
 
-    today_stops = [s for s in route.stops if s.day == day_name]
-    today_stops.sort(key=lambda s: s.visit_order)
+    # Alternating days: this week's "Martes A" or "Martes B" (plus any plain "Martes" stops)
+    todays_days = days_on({s.day for s in route.stops}, route.alt_week_anchor, today)
+    if todays_days:
+        day_name = todays_days[-1]
+    today_stops = [s for s in route.stops if s.day in todays_days]
+    today_stops.sort(key=lambda s: (s.day, s.visit_order))
 
     today_visits = db.query(StoreVisit).filter(
         StoreVisit.user_id == current_user.id,

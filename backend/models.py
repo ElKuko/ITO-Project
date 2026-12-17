@@ -3,7 +3,7 @@
 import datetime
 
 from sqlalchemy import (
-    Column, Integer, String, Float, Text, DateTime, Boolean, ForeignKey, UniqueConstraint
+    Column, Integer, String, Float, Text, Date, DateTime, Boolean, ForeignKey, UniqueConstraint
 )
 from sqlalchemy.orm import relationship
 
@@ -35,6 +35,8 @@ class Route(Base):
     merchandiser_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    # For days that alternate weekly ("Martes A" / "Martes B"): the Monday of an "A" week
+    alt_week_anchor = Column(Date, nullable=True)
 
     merchandiser = relationship("User", back_populates="route")
     stops = relationship("RouteStop", back_populates="route", cascade="all, delete-orphan")
@@ -528,3 +530,11 @@ class StoreNote(Base):
     store = relationship("Store")
     author = relationship("User", foreign_keys=[author_id])
     editor = relationship("User", foreign_keys=[updated_by])
+
+
+class DataUpdate(Base):
+    """One-time data changes applied at startup (e.g. a new route sheet), so each runs once."""
+    __tablename__ = "data_updates"
+
+    name = Column(String(100), primary_key=True)
+    applied_at = Column(DateTime, default=datetime.datetime.utcnow)

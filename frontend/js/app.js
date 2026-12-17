@@ -7138,7 +7138,8 @@ document.addEventListener('DOMContentLoaded', () => {
 // before → after numbers until "Guardar cambios".
 
 const MAP_DAY_COLORS = {  // Okabe–Ito (colorblind-safe); days are also labeled, never color-only
-  Lunes: '#0072B2', Martes: '#E69F00', 'Miércoles': '#009E73', Jueves: '#CC79A7', Viernes: '#D55E00', 'Sábado': '#56B4E9',
+  Lunes: '#0072B2', Martes: '#E69F00', 'Martes A': '#E69F00', 'Martes B': '#56B4E9', 'Miércoles': '#009E73',
+  Jueves: '#CC79A7', Viernes: '#D55E00', 'Sábado': '#7F6BB0',
 };
 const ROAD_FACTOR = 1.3, KMH = 40, MIN_PER_STOP = 30;
 
@@ -7229,14 +7230,36 @@ function mapHasDraft() {
   return mapState.draft.length !== mapState.original.length || mapState.draft.some(s => !a.has(key(s)));
 }
 
+const baseDay = d => d.replace(/ [AB]$/, '');
+const dayColor = d => MAP_DAY_COLORS[d] || MAP_DAY_COLORS[baseDay(d)] || '#6B7280';
+
+// Days shown for the route: those it uses, plus empty plain weekdays (Mon–Fri) unless the
+// route splits that weekday into alternating weeks ("Martes A" / "Martes B").
 function routeDays() {
   const used = new Set([...mapState.original, ...mapState.draft].map(s => s.day));
-  return mapState.data.days.filter(d => used.has(d) || d !== 'Sábado');
+  const split = new Set([...used].filter(d => / [AB]$/.test(d)).map(baseDay));
+  return mapState.data.days.filter(d => used.has(d) ||
+    (!/ [AB]$/.test(d) && d !== 'Sábado' && !split.has(d)));
+}
+
+function currentRoute() {
+  return mapState.data.routes.find(r => r.id === mapState.routeId);
+}
+
+async function setAltWeek(letter) {
+  try {
+    const r = await apiPut(`/route-map/routes/${mapState.routeId}/alt-week`, { this_week: letter });
+    currentRoute().this_week = r.this_week;
+    toast(`Listo: esta semana es semana ${r.this_week}. Las semanas se alternan desde aquí.`, 4000);
+    renderMapPanel();
+  } catch (err) {
+    toast('No se pudo guardar: ' + err.message, 4500);
+  }
 }
 
 // Marker color: by day, or a one-hue scale for cajas para ordenar / days since the last visit.
 function markerColor(store, day) {
-  if (mapState.colorBy === 'day') return MAP_DAY_COLORS[day] || '#6B7280';
+  if (mapState.colorBy === 'day') return dayColor(day) || '#6B7280';
   if (mapState.colorBy === 'faltaron') {
     const f = store.cajas_faltaron;
     return f === 0 ? '#F3D9C9' : f <= 5 ? '#E8A07A' : f <= 15 ? '#C4612C' : '#7A2E0B';
@@ -7255,7 +7278,7 @@ function renderMapLegend() {
   const el = document.getElementById('map-legend');
   const item = (color, label) => `<span class="map-legend-item"><span class="map-swatch" style="background:${color}"></span>${label}</span>`;
   if (mapState.colorBy === 'day') {
-    el.innerHTML = routeDays().map(d => item(MAP_DAY_COLORS[d], d)).join('') +
+    el.innerHTML = routeDays().map(d => item(dayColor(d), d)).join('') +
       item('#9CA3AF', 'Sin ruta') + '<span class="map-legend-item"><span class="map-swatch is-approx"></span>Ubicación aproximada</span>';
   } else if (mapState.colorBy === 'faltaron') {
     el.innerHTML = `<b>Cajas para ordenar (${mapState.period} días)</b>` +
@@ -7280,7 +7303,7 @@ function renderMap() {
     const pts = stops.map(s => mapStore(s.store_id)).filter(s => s && s.lat);
     if (pts.length > 1) {
       L.polyline(pts.map(s => [s.lat, s.lng]), {
-        color: MAP_DAY_COLORS[day], weight: mapState.day === 'Todos' ? 3 : 4, opacity: mapState.colorBy === 'day' ? 0.85 : 0.45,
+        color: dayColor(day), weight: mapState.day === 'Todos' ? 3 : 4, opacity: mapState.colorBy === 'day' ? 0.85 : 0.45,
       }).addTo(layer);
     }
     stops.forEach(stop => {
@@ -7320,7 +7343,19 @@ function renderMapPanel() {
   const days = routeDays();
   document.getElementById('map-days').innerHTML = ['Todos', ...days].map(d => `
     <button type="button" class="map-day ${mapState.day === d ? 'is-active' : ''}" aria-pressed="${mapState.day === d}" onclick="setMapDay('${d}')">
-      ${d !== 'Todos' ? `<span class="map-swatch" style="background:${MAP_DAY_COLORS[d]}"></span>` : ''}${d}</button>`).join('');
+      ${d !== 'Todos' ? `<span class="map-swatch" style="background:${dayColor(d)}"></span>` : ''}${d}</button>`).join('');
+
+  // Alternating weeks (Martes A / Martes B): which one is this week
+  const altDays = days.filter(d => / [AB]$/.test(d));
+  const thisWeek = currentRoute()?.this_week || 'A';
+  document.getElementById('map-altweek').innerHTML = altDays.length ? `
+    <div class="map-altweek" role="group" aria-label="Semana A o B">
+      <span>Esta semana es</span>
+      ${['A', 'B'].map(l => `<button type="button" class="map-day ${thisWeek === l ? 'is-active' : ''}" aria-pressed="${thisWeek === l}"
+        onclick="setAltWeek('${l}')">Semana ${l}</button>`).join('')}
+      <p class="map-note">${[...new Set(altDays.map(baseDay))].map(b => `${b} A y ${b} B se alternan cada semana`).join('. ')}.
+        Esta semana el mercaderista ve <b>${altDays.filter(d => d.endsWith(' ' + thisWeek)).join(', ')}</b> en Ruta de hoy.</p>
+    </div>` : '';
 
   // Draft bar
   const changed = mapHasDraft();
@@ -7336,18 +7371,20 @@ function renderMapPanel() {
   const rows = days.map(d => {
     const a = dayStats(mapState.original, d), b = dayStats(mapState.draft, d);
     return `<tr class="${mapState.day === d ? 'is-active' : ''}" onclick="setMapDay('${d}')">
-      <th scope="row"><span class="map-swatch" style="background:${MAP_DAY_COLORS[d]}"></span>${d}
+      <th scope="row"><span class="map-swatch" style="background:${dayColor(d)}"></span>${d}
         <span class="map-towns">${escapeHtml(b.pueblos.join(', ') || '—')}</span></th>
       <td class="num">${fmt(a.stores, b.stores, x => x)}</td>
       <td class="num">${fmt(a.km, b.km, x => Math.round(x))}</td>
       <td class="num">${fmt(a.hours, b.hours, x => x.toFixed(1))}</td></tr>`;
   }).join('');
-  const tot = (stops, k) => days.reduce((t, d) => t + dayStats(stops, d)[k], 0);
+  // A week has only one of each alternating pair: count this week's
+  const weekDays = days.filter(d => !/ [AB]$/.test(d) || d.endsWith(' ' + thisWeek));
+  const tot = (stops, k) => weekDays.reduce((t, d) => t + dayStats(stops, d)[k], 0);
   document.getElementById('map-day-summary').innerHTML = `
     <table class="map-table">
       <thead><tr><th scope="col">Día · pueblos</th><th scope="col" class="num">Tiendas</th><th scope="col" class="num">km</th><th scope="col" class="num">Horas</th></tr></thead>
       <tbody>${rows}</tbody>
-      <tfoot><tr><th scope="row">Semana</th><td class="num">${tot(mapState.draft, 'stores')}</td>
+      <tfoot><tr><th scope="row">${altDays.length ? `Semana ${thisWeek}` : 'Semana'}</th><td class="num">${tot(mapState.draft, 'stores')}</td>
         <td class="num">${fmt(tot(mapState.original, 'km'), tot(mapState.draft, 'km'), x => Math.round(x))}</td>
         <td class="num">${fmt(tot(mapState.original, 'hours'), tot(mapState.draft, 'hours'), x => x.toFixed(1))}</td></tr></tfoot>
     </table>`;
@@ -7367,7 +7404,7 @@ function renderMapPanel() {
       const km = prev && s?.lat && prev.lat ? kmBetween(prev, s) : null;
       prev = s;
       return `<li class="map-stop ${mapState.selectedStoreId === s.id ? 'is-selected' : ''}">
-        <span class="map-pin-sm" style="background:${MAP_DAY_COLORS[mapState.day]}">${st.visit_order}</span>
+        <span class="map-pin-sm" style="background:${dayColor(mapState.day)}">${st.visit_order}</span>
         <button type="button" class="map-stop-name" onclick="selectMapStore(${s.id})">${escapeHtml(s.name)}
           <span>${escapeHtml(s.pueblo || '')}${km !== null ? ` · ${km.toFixed(1)} km` : ''}</span></button>
         <span class="map-stop-actions">
@@ -7376,7 +7413,7 @@ function renderMapPanel() {
         </span></li>`;
     }).join('');
     const st = dayStats(mapState.draft, mapState.day);
-    card.innerHTML = `<div class="map-card-head"><h3><span class="map-swatch" style="background:${MAP_DAY_COLORS[mapState.day]}"></span>${mapState.day}</h3>
+    card.innerHTML = `<div class="map-card-head"><h3><span class="map-swatch" style="background:${dayColor(mapState.day)}"></span>${mapState.day}</h3>
         <button type="button" class="btn btn-outline btn-sm" onclick="optimizeMapDay('${mapState.day}')" ${stops.length < 3 ? 'disabled' : ''}>Optimizar orden</button></div>
       <p class="map-note">${st.stores} tiendas · ${Math.round(st.km)} km · ${st.hours.toFixed(1)} h aprox.</p>
       <ol class="map-stops">${items || '<li class="map-note">Sin tiendas este día.</li>'}</ol>`;

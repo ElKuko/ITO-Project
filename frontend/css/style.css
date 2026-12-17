@@ -4990,3 +4990,5 @@ button.skr-pair-photo { width: 100%; padding: 0; border: none; cursor: pointer; 
 .wk-table summary { cursor: pointer; font-size: 13px; color: var(--primary); margin-top: 4px; }
 .wk-table .cajas-table { margin-top: 6px; }
 .wk-row-empty td { color: var(--text-secondary); font-style: italic; }
+.map-altweek { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: #fff; border: 1px dashed var(--border); font-size: 13px; }
+.map-altweek .map-note { flex-basis: 100%; margin: 2px 0 0; }

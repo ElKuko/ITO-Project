@@ -447,7 +447,7 @@ def test_route_chat_members_and_visit_route():
     from backend.models import Route, RouteStop
     merch1, merch2, admin = login("merch1", "merch123"), login("merch2", "merch123"), login("admin", "admin123")
     db = SessionLocal()
-    route = db.query(Route).filter_by(name="Norte").first()
+    route = db.query(Route).filter_by(name="Centro/Norte").first()
     route_id = route.id
     m1 = db.query(__import__("backend.models", fromlist=["User"]).User).filter_by(username="merch1").first().id
     m2 = db.query(__import__("backend.models", fromlist=["User"]).User).filter_by(username="merch2").first().id
@@ -499,7 +499,7 @@ def test_route_map_and_editing():
     merch, admin = login("merch1", "merch123"), login("admin", "admin123")
     assert client.get("/api/route-map/", headers=merch).status_code == 403
     data = client.get("/api/route-map/", headers=admin).json()
-    norte = next(r for r in data["routes"] if r["name"] == "Norte")
+    norte = next(r for r in data["routes"] if r["name"] == "Centro/Norte")
     stops = [s for s in data["stops"] if s["route_id"] == norte["id"]]
     assert len(stops) > 10
     stores = {s["id"]: s for s in data["stores"]}
@@ -631,3 +631,55 @@ def test_store_notes():
     assert client.delete(f"/api/store-notes/{c['id']}", headers=admin).status_code == 200
     assert c["id"] not in [n["id"] for n in lst(merch)] + [n["id"] for n in lst(admin)]
     assert client.put(f"/api/store-notes/{c['id']}", headers=admin, json={"text": "x"}).status_code == 404
+
+
+def test_ruta_centro_norte_and_alternating_tuesdays(monkeypatch):
+    from collections import Counter
+    from datetime import date
+    import backend.route_days as rd
+    from backend.models import Route, RouteStop, User
+
+    db = SessionLocal()
+    route = db.query(Route).filter_by(name="Centro/Norte").one()
+    mrivera = db.query(User).filter_by(username="mrivera").one()
+    assert mrivera.full_name == "Michael Rivera Román"
+    previous_owner = route.merchandiser_id  # other tests reassign the route
+    route.merchandiser_id = mrivera.id
+    db.commit()
+    days = Counter(s.day for s in db.query(RouteStop).filter_by(route_id=route.id))
+    # (the route map test moves one Lunes stop to Viernes)
+    assert sum(days.values()) == 99 and (days["Martes A"], days["Martes B"], days["Miércoles"]) == (16, 17, 18)
+    names = {s.store.name for s in db.query(RouteStop).filter_by(route_id=route.id)}
+    assert {"Costco - Hato Tejas", "Unión Vega Baja Cash & Carry - Vega Baja", "Hatillo Kash & Karry - Camuy"} <= names
+    merch = login("mrivera", "temp123")
+    admin = login("admin", "admin123")
+
+    def today_route(day):
+        monkeypatch.setattr(rd, "pr_today", lambda: day)
+        return client.get("/api/routes/my-route/today", headers=merch).json()
+
+    a = today_route(date(2026, 12, 22))   # Martes A (first A week)
+    b = today_route(date(2026, 12, 29))   # next Tuesday: B
+    a2 = today_route(date(2027, 1, 5))    # then A again
+    assert (a["day"], a["total_count"], a["stores"][0]["name"]) == ("Martes A", 16, "Selectos - Moca")
+    assert (b["day"], b["total_count"], b["stores"][0]["name"]) == ("Martes B", 17, "Famcoop - Ciales")
+    assert a2["day"] == "Martes A"
+    assert today_route(date(2026, 12, 23))["total_count"] == 18  # Miércoles every week
+
+    # Admin says the current week is B → it flips
+    monkeypatch.setattr(rd, "pr_today", lambda: date(2026, 12, 22))
+    import backend.routers.route_map as rm
+    monkeypatch.setattr(rm, "pr_today", lambda: date(2026, 12, 22))
+    rid = next(r["id"] for r in client.get("/api/route-map/", headers=admin).json()["routes"] if r["name"] == "Centro/Norte")
+    assert client.put(f"/api/route-map/routes/{rid}/alt-week", headers=admin, json={"this_week": "B"}).json()["this_week"] == "B"
+    assert today_route(date(2026, 12, 22))["day"] == "Martes B"
+    client.put(f"/api/route-map/routes/{rid}/alt-week", headers=admin, json={"this_week": "A"})
+
+    # The map accepts the alternating days
+    stops = [s for s in client.get("/api/route-map/", headers=admin).json()["stops"] if s["route_id"] == rid]
+    assert client.put(f"/api/route-map/routes/{rid}/stops", headers=admin,
+                      json={"stops": [{k: s[k] for k in ("store_id", "day", "visit_order")} for s in stops]}).status_code == 200
+    route = db.query(Route).filter_by(name="Centro/Norte").one()
+    route.merchandiser_id = previous_owner
+    db.commit()
+    db.close()
