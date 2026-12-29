@@ -761,3 +761,50 @@ def test_agotado_skips_photos_and_needs_boxes_to_order():
     assert [r["sku_id"] for r in records if r["agotado"]] == [agotado]
     # Locked after submission
     sin_foto(agotado, None, expect=400)
+    send_all_messages(visit, merch)  # so merch1 can start the next visit
+
+
+def test_inventario_is_optional():
+    """Inventory is an optional box count per SKU: it never blocks completion and shows in the reports."""
+    merch, admin = login("merch1", "merch123"), login("admin", "admin123")
+    db = SessionLocal()
+    from backend.models import StoreVisit
+    visited = {v.store_id for v in db.query(StoreVisit.store_id)}
+    store_id = next(st.id for st in db.query(Store).order_by(Store.id) if st.id not in visited)
+    db.query(StoreSKUApproval).filter_by(store_id=store_id).delete()
+    a, b = [s.id for s in db.query(SKU).filter_by(section="produce", is_active=True).limit(2)]
+    for sku_id in (a, b):
+        db.add(StoreSKUApproval(store_id=store_id, sku_id=sku_id, quarter=_current_quarter()))
+    db.commit()
+    db.close()
+    r = client.post("/api/visits/start", json={"store_id": store_id}, headers=merch)
+    assert r.status_code == 200, r.text
+    visit = r.json()["visit_id"]
+    base = f"/api/visits/{visit}/sku-report"
+
+    def save(items):
+        r = client.put(base, headers=merch, json={"segment": "produce", "items": [
+            {"sku_id": k, "cajas_puestas": p, "cajas_faltaron": f, "inventario": i} for k, (p, f, i) in items.items()]})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def skus():
+        return {s["id"]: s for s in client.get(f"{base}?segment=produce", headers=merch).json()["skus"]}
+
+    pair = foto_antes(visit, merch, "produce", [a, b])
+    # Inventory before the counts doesn't register the SKU
+    s = save({a: (None, None, 7), b: (None, None, None)})
+    assert s["skus_reported"] == 0 and skus()[a]["inventario"] == 7 and skus()[a]["cajas_puestas"] is None
+    s = save({a: (2, 1, 5), b: (0, 0, None)})  # b: no inventory counted
+    assert s["skus_reported"] == 2
+    assert (skus()[a]["inventario"], skus()[b]["inventario"]) == (5, None)
+    foto_despues(visit, merch, pair["group_id"])
+    set_encargado(visit, merch, "produce")
+    assert client.put(f"/api/visits/{visit}/complete", json={}, headers=merch).status_code == 200
+
+    records = {r["sku_id"]: r for r in client.get(f"/api/reports/cajas/records?store_id={store_id}", headers=admin).json()}
+    assert (records[a]["inventario"], records[b]["inventario"]) == (5, None)
+    by_sku = {r["key"]: r for r in client.get(f"/api/reports/cajas?group_by=sku&store_id={store_id}", headers=admin).json()["rows"]}
+    assert (by_sku[a]["inventario_ultimo"], by_sku[b]["inventario_ultimo"]) == (5, None)
+    history = client.get(f"{base}/history", headers=admin).json()
+    assert [e["new_value"] for e in history if e["field"] == "inventario" and e["sku_id"] == a] == [7, 5]

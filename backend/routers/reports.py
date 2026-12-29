@@ -306,7 +306,10 @@ def get_cajas_report(
         }[group_by]
         g = groups.setdefault(key, {"key": key, "label": label, "p": 0, "f": 0, "skus": 0, "visits": set(),
                                     "last": None, "region": v.store.region if v.store else None,
-                                    "nsc": set(), "nsc_records": 0, "agotado": set(), "agotado_records": 0})
+                                    "nsc": set(), "nsc_records": 0, "agotado": set(), "agotado_records": 0,
+                                    "inv": None, "inv_at": None})
+        if a.inventario is not None and (g["inv_at"] is None or v.start_time > g["inv_at"]):
+            g["inv"], g["inv_at"] = a.inventario, v.start_time  # the latest visit's inventory count
         g["last"] = max(g["last"], v.start_time) if g["last"] else v.start_time
         g["visits"].add(v.id)
         if a.cajas_puestas is None or a.cajas_faltaron is None:  # marked "No se compra"
@@ -344,6 +347,9 @@ def get_cajas_report(
          "no_se_compra": len(g["nsc"]), "no_se_compra_records": g["nsc_records"],
          # same for SKUs marked "Agotado" (carried but out of stock)
          "agotado": len(g["agotado"]), "agotado_records": g["agotado_records"],
+         # inventory boxes counted at the latest visit that counted them (most useful per store + SKU)
+         "inventario_ultimo": g["inv"],
+         "inventario_ultimo_at": g["inv_at"].isoformat() + "Z" if g["inv_at"] else None,
          **_rates(g["p"], g["f"])}
         for g in groups.values()
     ]
@@ -453,6 +459,8 @@ def get_cajas_records(
             "cajas_faltaron": a.cajas_faltaron,
             "cajas_puestas_at": iso(a.cajas_puestas_at),
             "cajas_faltaron_at": iso(a.cajas_faltaron_at),
+            "inventario": a.inventario,
+            "inventario_at": iso(a.inventario_at),
             "updated_at": iso(a.updated_at),
             "gondola_number": pair["number"] if pair else None,
             "foto_antes_at": iso(pair["antes"].captured_at) if pair else None,

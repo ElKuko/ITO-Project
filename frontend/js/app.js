@@ -1185,12 +1185,13 @@ function renderCajasSummary(reports, summaries) {
       const c = report.counts[sku.id];
       const reg = isSkuRegistered(c);
       if (isNotBought(report, sku.id)) {
-        return `<tr class="is-pending"><td>${escapeHtml(sku.name)}</td><td class="num" colspan="2">No se compra</td></tr>`;
+        return `<tr class="is-pending"><td>${escapeHtml(sku.name)}</td><td class="num" colspan="3">No se compra</td></tr>`;
       }
       return `<tr class="${reg ? '' : 'is-pending'}">
         <td>${escapeHtml(sku.name)}${isAgotado(report, sku.id) ? ' <span class="comm-chip is-agotado">📦 Agotado</span>' : ''}</td>
         <td class="num">${reg ? c.p : '—'}</td>
         <td class="num ${reg && c.f > 0 ? 'skr-f' : ''}">${reg ? c.f : '—'}</td>
+        <td class="num">${c.i ?? '—'}</td>
       </tr>`;
     }).join('');
     return `
@@ -1198,7 +1199,7 @@ function renderCajasSummary(reports, summaries) {
         <div class="cajas-section-head"><strong>${SEGMENT_LABELS_NEW[s.segment]}</strong><span>${s.skus_reported} de ${s.skus_total} SKUs${s.skus_no_se_compra ? ` · ${s.skus_no_se_compra} no se compra${s.skus_no_se_compra === 1 ? '' : 'n'}` : ''}${s.skus_agotado ? ` · ${s.skus_agotado} agotado${s.skus_agotado === 1 ? '' : 's'}` : ''}</span></div>
         <div class="cajas-encargado">Encargado del área: <b>${s.encargado ? escapeHtml(s.encargado) : '—'}</b></div>
         <table class="cajas-table">
-          <thead><tr><th scope="col">SKU</th><th scope="col" class="num">Puestas</th><th scope="col" class="num">Para ordenar</th></tr></thead>
+          <thead><tr><th scope="col">SKU</th><th scope="col" class="num">Puestas</th><th scope="col" class="num">Para ordenar</th><th scope="col" class="num">Inventario</th></tr></thead>
           <tbody>${rows}</tbody>
           <tfoot><tr><th scope="row">Total ${SEGMENT_LABELS_NEW[s.segment]}</th><td class="num">${s.cajas_puestas}</td><td class="num">${s.cajas_faltaron}</td></tr></tfoot>
         </table>
@@ -1604,18 +1605,18 @@ function startCajasEdit() {
     const rows = report.skus.map(sku => {
       const c = report.counts[sku.id];
       if (isNotBought(report, sku.id)) {
-        return `<tr><td>${escapeHtml(sku.name)}</td><td class="num" colspan="2">No se compra</td></tr>`;
+        return `<tr><td>${escapeHtml(sku.name)}</td><td class="num" colspan="3">No se compra</td></tr>`;
       }
       const input = (key, label) => `<input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4"
         aria-label="${label} — ${escapeHtml(sku.name)}" data-segment="${s.segment}" data-sku="${sku.id}" data-key="${key}" value="${c[key] ?? ''}">`;
       if (isAgotado(report, sku.id)) {  // agotado: puestas stay 0
-        return `<tr><td>${escapeHtml(sku.name)} <span class="comm-chip is-agotado">📦 Agotado</span></td><td class="num">0</td><td class="num">${input('f', 'Cajas para ordenar')}</td></tr>`;
+        return `<tr><td>${escapeHtml(sku.name)} <span class="comm-chip is-agotado">📦 Agotado</span></td><td class="num">0</td><td class="num">${input('f', 'Cajas para ordenar')}</td><td class="num">—</td></tr>`;
       }
-      return `<tr><td>${escapeHtml(sku.name)}</td><td class="num">${input('p', 'Cajas puestas')}</td><td class="num">${input('f', 'Cajas para ordenar')}</td></tr>`;
+      return `<tr><td>${escapeHtml(sku.name)}</td><td class="num">${input('p', 'Cajas puestas')}</td><td class="num">${input('f', 'Cajas para ordenar')}</td><td class="num">${input('i', 'Inventario (opcional)')}</td></tr>`;
     }).join('');
     return `<div class="cajas-section">
       <div class="cajas-section-head"><strong>${SEGMENT_LABELS_NEW[s.segment]}</strong></div>
-      <table class="cajas-table"><thead><tr><th scope="col">SKU</th><th scope="col" class="num">Puestas</th><th scope="col" class="num">Para ordenar</th></tr></thead><tbody>${rows}</tbody></table>
+      <table class="cajas-table"><thead><tr><th scope="col">SKU</th><th scope="col" class="num">Puestas</th><th scope="col" class="num">Para ordenar</th><th scope="col" class="num">Inventario</th></tr></thead><tbody>${rows}</tbody></table>
     </div>`;
   }).join('');
   el.innerHTML = `
@@ -1635,6 +1636,10 @@ async function saveCajasEdit(btn) {
   const { visit, reports } = cajasEdit;
   const inputs = [...document.querySelectorAll('#visit-cajas-detail input[data-sku]')];
   for (const input of inputs) {
+    if (input.dataset.key === 'i' && input.value.trim() === '') {  // inventory is optional
+      reports[input.dataset.segment].counts[input.dataset.sku].i = null;
+      continue;
+    }
     if (!/^\d+$/.test(input.value.trim())) {
       input.focus();
       toast('Cada conteo debe ser un número entero (0 o más)');
@@ -1673,7 +1678,7 @@ async function showCajasHistory(visitId) {
   el.innerHTML = '<p class="meta">Cargando historial…</p>';
   try {
     const events = await apiGet(`/visits/${visitId}/sku-report/history`);
-    const fieldLabel = { cajas_puestas: 'Puestas', cajas_faltaron: 'Para ordenar', no_se_compra: 'No se compra', agotado: 'Agotado' };
+    const fieldLabel = { cajas_puestas: 'Puestas', cajas_faltaron: 'Para ordenar', no_se_compra: 'No se compra', agotado: 'Agotado', inventario: 'Inventario' };
     const val = x => (x === null ? '—' : x);
     el.innerHTML = events.length ? `<ul class="cajas-history">${events.map(e => `
       <li>${formatPrDate(e.changed_at, { dateStyle: 'short', timeStyle: 'short' })} · ${escapeHtml(e.changed_by || '')}${e.after_submission ? ' (corrección)' : ''}<br>
@@ -2177,14 +2182,15 @@ async function loadCajasStoreDetail(storeId) {
     const visits = [...byVisit.rows].sort((a, b) => (b.last_visit_at || '').localeCompare(a.last_visit_at || ''));
     el.innerHTML = weeklyCajasChart(byVisit.rows, firstDay) + `
       <table class="cajas-table">
-        <thead><tr><th scope="col">SKU</th><th scope="col" class="num">Puestas</th><th scope="col" class="num">Para ordenar</th></tr></thead>
+        <thead><tr><th scope="col">SKU</th><th scope="col" class="num">Puestas</th><th scope="col" class="num">Para ordenar</th><th scope="col" class="num" title="Cajas en inventario contadas en la visita más reciente que las contó">Inventario</th></tr></thead>
         <tbody>${skus.map(s => !s.sku_records ? `<tr class="cajas-nsc-row">
           <td>${escapeHtml(s.label || 'SKU ' + s.key)}</td>
-          <td class="num" colspan="2">🚫 No se compra${s.no_se_compra_records > 1 ? ` (${s.no_se_compra_records} visitas)` : ''}</td>
+          <td class="num" colspan="3">🚫 No se compra${s.no_se_compra_records > 1 ? ` (${s.no_se_compra_records} visitas)` : ''}</td>
 </tr>` : `<tr>
           <td>${escapeHtml(s.label || 'SKU ' + s.key)}${s.no_se_compra ? ` <span class="comm-chip is-nsc">No se compra en ${s.no_se_compra_records} visita${s.no_se_compra_records === 1 ? '' : 's'}</span>` : ''}${s.agotado ? ` <span class="comm-chip is-agotado">📦 Agotado en ${s.agotado_records} visita${s.agotado_records === 1 ? '' : 's'}</span>` : ''}</td>
           <td class="num">${s.cajas_puestas}</td>
           <td class="num ${s.cajas_faltaron ? 'skr-f' : ''}">${s.cajas_faltaron}</td>
+          <td class="num">${s.inventario_ultimo ?? '—'}${s.inventario_ultimo !== null && s.inventario_ultimo_at ? `<span class="inv-date">${formatPrDate(s.inventario_ultimo_at, { day: 'numeric', month: 'short' })}</span>` : ''}</td>
 </tr>`).join('')}</tbody>
       </table>
       <div class="cajas-visits">
@@ -3179,13 +3185,13 @@ async function loadDetalleReport() {
   const summary = document.getElementById('detalle-summary');
   const { qs, error } = detalleQuery();
   if (error) { summary.textContent = error; return; }
-  body.innerHTML = '<tr><td colspan="6" class="meta">Cargando…</td></tr>';
+  body.innerHTML = '<tr><td colspan="7" class="meta">Cargando…</td></tr>';
   try {
     const records = await apiGet(`/reports/cajas/records?${qs}`);
     detalleData.records = records;
     renderDetalleReport(records);
   } catch (err) {
-    body.innerHTML = `<tr><td colspan="6" class="meta">No se pudo cargar el reporte: ${escapeHtml(err.message)}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="7" class="meta">No se pudo cargar el reporte: ${escapeHtml(err.message)}</td></tr>`;
     summary.textContent = '';
   }
 }
@@ -3207,7 +3213,7 @@ function renderDetalleReport(records) {
   document.getElementById('detalle-download').disabled = records.length === 0;
 
   if (!records.length) {
-    body.innerHTML = '<tr><td colspan="6" class="meta">No hay visitas enviadas con estos filtros.</td></tr>';
+    body.innerHTML = '<tr><td colspan="7" class="meta">No hay visitas enviadas con estos filtros.</td></tr>';
     return;
   }
   let shown = 0;
@@ -3217,7 +3223,7 @@ function renderDetalleReport(records) {
     const r = v.first;
     const start = prParts(r.arrival_photo_at || r.visit_started_at);
     const end = prParts(r.visit_submitted_at);
-    html.push(`<tr class="detalle-visit"><th colspan="6" scope="rowgroup">
+    html.push(`<tr class="detalle-visit"><th colspan="7" scope="rowgroup">
       <span class="detalle-visit-store">${escapeHtml(r.store_name || '')}</span>
       <span>${start.date} · ${start.time}–${end.time}</span>
       <span class="detalle-time">Tiempo total en tienda: <b>${r.minutes_in_store !== null ? formatMinutes(r.minutes_in_store) + ' h' : 'sin foto de tienda'}</b></span>
@@ -3232,9 +3238,10 @@ function renderDetalleReport(records) {
         <td>${escapeHtml(SEGMENT_LABELS_NEW[row.section_id] || row.section_id || '')}</td>
         <td>${escapeHtml(row.sku_name || '')}${row.agotado ? ' <span class="detalle-tag is-agotado">agotado</span>' : ''}${row.corrected_by_admin ? ' <span class="detalle-tag">corregido</span>' : ''}</td>
         ${row.no_se_compra
-          ? '<td class="num detalle-nsc" colspan="2">No se compra</td>'
+          ? '<td class="num detalle-nsc" colspan="3">No se compra</td>'
           : `<td class="num">${row.cajas_puestas}</td>
-        <td class="num ${row.cajas_faltaron ? 'skr-f' : ''}">${row.cajas_faltaron}</td>`}
+        <td class="num ${row.cajas_faltaron ? 'skr-f' : ''}">${row.cajas_faltaron}</td>
+        <td class="num">${row.inventario ?? '—'}</td>`}
         <td>${prParts(row.foto_antes_at).time || '—'}</td>
         <td>${prParts(row.foto_despues_at).time || '—'}</td>
       </tr>`);
@@ -3266,6 +3273,7 @@ function downloadDetalleCsv() {
     ['No se compra', r => (r.no_se_compra ? 'Sí' : 'No')],
     ['Agotado', r => (r.agotado ? 'Sí' : 'No')],
     ['Cajas puestas', r => r.cajas_puestas ?? ''], ['Cajas para ordenar', r => r.cajas_faltaron ?? ''],
+    ['Inventario (cajas)', r => r.inventario ?? ''],
     ['Hora conteo puestas', r => prParts(r.cajas_puestas_at).time],
     ['Hora conteo para ordenar', r => prParts(r.cajas_faltaron_at).time],
     ['Hora foto antes', r => prParts(r.foto_antes_at).time],
@@ -5909,7 +5917,8 @@ async function loadSkuReport(segment, visitId = visitState.visitId) {
   return {
     skus: data.skus,
     editable: data.editable,
-    counts: Object.fromEntries(data.skus.map(s => [s.id, { p: s.cajas_puestas, f: s.cajas_faltaron }])),
+    // i: optional inventory count (null = not counted)
+    counts: Object.fromEntries(data.skus.map(s => [s.id, { p: s.cajas_puestas, f: s.cajas_faltaron, i: s.inventario ?? null }])),
     notBought: new Set(data.skus.filter(s => s.no_se_compra).map(s => s.id)),
     agotado: new Set(data.skus.filter(s => s.agotado).map(s => s.id)),
     encargadoNombre: data.encargado_nombre || '',
@@ -6012,7 +6021,7 @@ function skuReportItems(report) {
     if (isAgotado(report, sku.id)) {  // nothing could go on the shelf
       return { sku_id: sku.id, cajas_puestas: c.f === null ? null : 0, cajas_faltaron: c.f };
     }
-    return { sku_id: sku.id, cajas_puestas: c.p, cajas_faltaron: c.f };
+    return { sku_id: sku.id, cajas_puestas: c.p, cajas_faltaron: c.f, inventario: c.i ?? null };
   });
 }
 
@@ -6444,6 +6453,15 @@ function renderSkuCard(sku, report) {
       <div class="skr-steppers">
         ${stepper('p', 'Cajas puestas', 'Restar caja puesta', 'Sumar caja puesta')}
         ${stepper('f', 'Cajas para ordenar', 'Restar caja para ordenar', 'Sumar caja para ordenar')}
+        <div class="skr-stepper skr-stepper-i">
+          <label class="skr-stepper-label" for="skr-in-${sku.id}-i">Inventario <span>(opcional)</span></label>
+          <div class="skr-stepper-row">
+            <button class="skr-dec" data-focus-key="${sku.id}-i-dec" aria-label="Restar caja de inventario" ${!c.i ? 'disabled' : ''} onclick="bumpInventario(${sku.id}, -1)">${SKR_ICON_MINUS}</button>
+            <input class="skr-val" id="skr-in-${sku.id}-i" data-focus-key="${sku.id}-i-val" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4"
+              value="${c.i ?? ''}" placeholder="—" onfocus="this.select()" onchange="setInventario(${sku.id}, this)">
+            <button class="skr-inc" data-focus-key="${sku.id}-i-inc" aria-label="Sumar caja de inventario" onclick="bumpInventario(${sku.id}, 1)">${SKR_ICON_PLUS}</button>
+          </div>
+        </div>
       </div>
     </section>`;
 }
@@ -6457,6 +6475,27 @@ function bumpSkuCount(skuId, key, delta) {
   const counts = currentSkuReport().counts[skuId];
   registerSkuCounts(counts);
   counts[key] = Math.max(0, counts[key] + delta);
+  markSkuReportDirty();
+  renderSkuReport();
+}
+
+// Inventory is optional: empty means "not counted"; it never registers the box counts.
+function bumpInventario(skuId, delta) {
+  const counts = currentSkuReport().counts[skuId];
+  counts.i = Math.max(0, (counts.i ?? 0) + delta);
+  markSkuReportDirty();
+  renderSkuReport();
+}
+
+function setInventario(skuId, input) {
+  const counts = currentSkuReport().counts[skuId];
+  const raw = input.value.trim();
+  if (raw !== '' && !/^\d+$/.test(raw)) {
+    toast('Ingrese un número entero (0 o más), o déjelo vacío si no contó inventario');
+    renderSkuReport();
+    return;
+  }
+  counts.i = raw === '' ? null : parseInt(raw, 10);
   markSkuReportDirty();
   renderSkuReport();
 }
@@ -6613,7 +6652,7 @@ function applySinFoto(report, skuId, motivo) {
   report.agotado.delete(skuId);
   if (motivo === 'no_se_compra') report.notBought.add(skuId);
   if (motivo === 'agotado') report.agotado.add(skuId);
-  report.counts[skuId] = { p: null, f: null };  // a new or removed mark starts the counts over
+  report.counts[skuId] = { p: null, f: null, i: null };  // a new or removed mark starts the counts over
 }
 
 function toggleGateWhy(skuId) {

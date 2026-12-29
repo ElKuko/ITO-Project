@@ -225,6 +225,7 @@ class SkuReportItem(BaseModel):
     sku_id: int
     cajas_puestas: Optional[int] = Field(None, ge=0)
     cajas_faltaron: Optional[int] = Field(None, ge=0)
+    inventario: Optional[int] = Field(None, ge=0)  # optional box count of the store's inventory
     photo_ids: list[int] = []
 
 

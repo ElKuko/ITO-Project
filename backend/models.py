@@ -206,6 +206,9 @@ class VisitSKUAction(Base):
     # The store carries it but there's no inventory, so it isn't in any photo:
     # no photos needed, 0 cajas puestas and at least 1 caja para ordenar
     agotado = Column(Boolean, nullable=True)
+    # Optional: boxes of the SKU in the store's inventory (null = not counted)
+    inventario = Column(Integer, nullable=True)
+    inventario_at = Column(DateTime, nullable=True)  # UTC, last time inventario was entered/changed
     cajas_puestas_at = Column(DateTime, nullable=True)  # UTC, last time cajas_puestas was entered/changed
     cajas_faltaron_at = Column(DateTime, nullable=True)  # UTC, last time cajas_faltaron was entered/changed
     updated_at = Column(DateTime, nullable=True)  # UTC, last change to either count

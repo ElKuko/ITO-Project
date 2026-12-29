@@ -303,6 +303,8 @@ def get_gondola_groups(
 # VisitSKUCountEvent, so the full history is preserved.
 
 COUNT_FIELDS = ("cajas_puestas", "cajas_faltaron")
+# Optional count: doesn't make a SKU registered or complete
+INVENTORY_FIELD = "inventario"
 
 # SKU photos: "sku_photo" is the before photo (named before after-photos existed)
 SKU_PHOTO_TYPES = {"sku_photo": "antes", "sku_photo_after": "despues"}
@@ -570,7 +572,9 @@ def get_sku_report(
         a = actions.get(sku_id)
         if not _is_registered(a):
             return {"cajas_puestas": None, "cajas_faltaron": None, "no_se_compra": _is_not_bought(a),
-                    "agotado": _is_agotado(a), "cajas_puestas_at": None, "cajas_faltaron_at": None}
+                    "agotado": _is_agotado(a), "cajas_puestas_at": None, "cajas_faltaron_at": None,
+                    "inventario": a.inventario if a is not None else None,
+                    "inventario_at": _iso(a.inventario_at) if a is not None else None}
         return {
             "no_se_compra": False,
             "agotado": _is_agotado(a),
@@ -578,6 +582,8 @@ def get_sku_report(
             "cajas_faltaron": a.cajas_faltaron,
             "cajas_puestas_at": _iso(a.cajas_puestas_at),
             "cajas_faltaron_at": _iso(a.cajas_faltaron_at),
+            "inventario": a.inventario,
+            "inventario_at": _iso(a.inventario_at),
         }
 
     return {
@@ -653,6 +659,7 @@ def save_sku_report(
         item = items.get(sku_id)
         action = existing.get(sku_id)
         registered = item is not None and item.cajas_puestas is not None
+        inventario = item.inventario if item is not None else None
 
         if _is_not_bought(action):
             continue  # changed only through /sku-report/sin-foto
@@ -665,10 +672,10 @@ def save_sku_report(
                         setattr(action, field, None)
                         setattr(action, f"{field}_at", now)
             continue
-        if not registered:
+        if not registered and inventario is None:
             # Un-registering a SKU after submission would make the visit incomplete
             if action is not None and not submitted:
-                for field in COUNT_FIELDS:
+                for field in COUNT_FIELDS + (INVENTORY_FIELD,):
                     if getattr(action, field) is not None:
                         log(sku_id, field, getattr(action, field), None)
                 db.delete(action)
@@ -681,7 +688,9 @@ def save_sku_report(
             )
             db.add(action)
         changed = False
-        for field in COUNT_FIELDS:
+        # Inventory alone can be entered before the counts; un-registering after submission isn't allowed
+        fields = COUNT_FIELDS if registered or not submitted else ()
+        for field in fields + (INVENTORY_FIELD,):
             old, new = getattr(action, field), getattr(item, field)
             if old != new:
                 setattr(action, field, new)
@@ -1012,7 +1021,7 @@ def set_sin_foto(
         )
         db.add(action)
     if req.motivo or was:  # a new or removed mark starts the counts over
-        for field in COUNT_FIELDS:
+        for field in COUNT_FIELDS + (INVENTORY_FIELD,):
             if getattr(action, field) is not None:
                 log(field, getattr(action, field), None)
                 setattr(action, field, None)

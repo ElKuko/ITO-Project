@@ -5021,3 +5021,10 @@ button.skr-pair-photo { width: 100%; padding: 0; border: none; cursor: pointer; 
 .skr-agotado-hint { margin: 6px 0 0; font-size: 12px; font-weight: 600; color: #A8400F; }
 .comm-chip.is-agotado { background: #EEF4FB; color: #1F4FA8; }
 .detalle-tag.is-agotado { background: #EEF4FB; color: #1F4FA8; }
+
+/* Optional inventory count: a third, full-width counter under puestas / para ordenar */
+.skr-stepper-i { grid-column: 1 / -1; background: #F4F3EF; }
+.skr-stepper-i .skr-stepper-label span { font-weight: 500; color: var(--skr-ink-3); text-transform: none; letter-spacing: 0; }
+.inv-date { display: block; font-size: 11px; color: var(--skr-ink-3, #6b6b66); }
+.skr-stepper-i .skr-inc { background: #3D3B36; }
+.skr-stepper-i .skr-stepper-label { color: #3D3B36; }
