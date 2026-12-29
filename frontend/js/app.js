@@ -1612,7 +1612,7 @@ function startCajasEdit() {
       if (isAgotado(report, sku.id)) {  // agotado: puestas stay 0
         return `<tr><td>${escapeHtml(sku.name)} <span class="comm-chip is-agotado">📦 Agotado</span></td><td class="num">0</td><td class="num">${input('f', 'Cajas para ordenar')}</td><td class="num">—</td></tr>`;
       }
-      return `<tr><td>${escapeHtml(sku.name)}</td><td class="num">${input('p', 'Cajas puestas')}</td><td class="num">${input('f', 'Cajas para ordenar')}</td><td class="num">${input('i', 'Inventario (opcional)')}</td></tr>`;
+      return `<tr><td>${escapeHtml(sku.name)}</td><td class="num">${input('p', 'Cajas puestas')}</td><td class="num">${input('f', 'Cajas para ordenar')}</td><td class="num">${input('i', 'Inventario')}</td></tr>`;
     }).join('');
     return `<div class="cajas-section">
       <div class="cajas-section-head"><strong>${SEGMENT_LABELS_NEW[s.segment]}</strong></div>
@@ -6454,7 +6454,7 @@ function renderSkuCard(sku, report) {
         ${stepper('p', 'Cajas puestas', 'Restar caja puesta', 'Sumar caja puesta')}
         ${stepper('f', 'Cajas para ordenar', 'Restar caja para ordenar', 'Sumar caja para ordenar')}
         <div class="skr-stepper skr-stepper-i">
-          <label class="skr-stepper-label" for="skr-in-${sku.id}-i">Inventario <span>(opcional)</span></label>
+          <label class="skr-stepper-label" for="skr-in-${sku.id}-i">Inventario</label>
           <div class="skr-stepper-row">
             <button class="skr-dec" data-focus-key="${sku.id}-i-dec" aria-label="Restar caja de inventario" ${!c.i ? 'disabled' : ''} onclick="bumpInventario(${sku.id}, -1)">${SKR_ICON_MINUS}</button>
             <input class="skr-val" id="skr-in-${sku.id}-i" data-focus-key="${sku.id}-i-val" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4"
