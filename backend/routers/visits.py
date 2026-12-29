@@ -26,7 +26,7 @@ from ..models import (
 )
 from ..schemas import (
     StoreVisitOut, VisitPhotoOut, VisitStartRequest, VisitStartResponse,
-    VisitCompleteRequest, VisitConditionChecks, SKUOut, SkuReportSave, VisitNotesUpdate, PhotoPairSkus, NoSeCompraUpdate, EncargadoUpdate
+    VisitCompleteRequest, VisitConditionChecks, SKUOut, SkuReportSave, VisitNotesUpdate, PhotoPairSkus, NoSeCompraUpdate, SinFotoUpdate, EncargadoUpdate
 )
 from ..auth import get_current_user
 from ..quarters import effective_quarter
@@ -390,6 +390,20 @@ def _is_not_bought(action) -> bool:
     return action is not None and bool(action.no_se_compra)
 
 
+def _is_agotado(action) -> bool:
+    return action is not None and bool(action.agotado)
+
+
+def _sin_foto(action):
+    """Why the SKU isn't in any photo: "no_se_compra", "agotado" or None."""
+    return "no_se_compra" if _is_not_bought(action) else "agotado" if _is_agotado(action) else None
+
+
+def _agotado_done(action) -> bool:
+    """An agotado SKU is complete with 0 puestas and at least 1 caja para ordenar."""
+    return _is_registered(action) and action.cajas_faltaron >= 1
+
+
 def _is_registered(action) -> bool:
     return action is not None and action.cajas_puestas is not None and action.cajas_faltaron is not None
 
@@ -459,14 +473,14 @@ def _pair_out(pair: dict) -> dict:
 
 def _segment_gate(db: Session, visit: StoreVisit, segment: str):
     """Photo gate: counting opens only once every SKU of the segment is "classified",
-    i.e. in a góndola (has a foto antes) or marked as not bought by the store.
+    i.e. in a góndola (has a foto antes) or marked as not bought by the store or agotado.
     Returns (sku_ids, actions, pairs, set of unclassified SKU ids)."""
     actions = {a.sku_id: a for a in _report_actions(db, visit.id, segment).all()}
     sku_ids = [s["id"] for s in _segment_skus(db, visit, segment, actions)]
     pairs = _segment_pairs(db, visit.id, segment)
     in_pair = {i for p in pairs for i in p["sku_ids"]}
-    not_bought = {i for i in sku_ids if _is_not_bought(actions.get(i))}
-    unclassified = set(sku_ids) - in_pair - not_bought
+    sin_foto = {i for i in sku_ids if _sin_foto(actions.get(i))}
+    unclassified = set(sku_ids) - in_pair - sin_foto
     return sku_ids, actions, pairs, unclassified
 
 
@@ -495,8 +509,9 @@ def _encargado(db: Session, visit_id: int, segment: str) -> dict:
 
 
 def _segment_summary(db: Session, visit: StoreVisit, segment: str) -> dict:
-    """A SKU is complete when it's marked "no se compra", or when its counts are entered
-    and it belongs to a góndola that has both its foto antes and foto después. The section
+    """A SKU is complete when it's marked "no se compra"; when it's agotado with at least
+    1 caja para ordenar; or when its counts are entered and it belongs to a góndola that
+    has both its foto antes and foto después. The section
     is complete when all its SKUs are and "¿Quién es el encargado del área?" is answered."""
     sku_ids, actions, pairs, unclassified = _segment_gate(db, visit, segment)
     enc = _encargado(db, visit.id, segment)
@@ -504,8 +519,10 @@ def _segment_summary(db: Session, visit: StoreVisit, segment: str) -> dict:
     not_bought = [i for i in sku_ids if _is_not_bought(actions.get(i))]
     in_pair = {i for p in pairs for i in p["sku_ids"]} & set(sku_ids)
     with_after = {i for p in pairs if p["despues"] for i in p["sku_ids"]} & set(sku_ids)
-    complete = [a for a in registered if a.sku_id in with_after] + not_bought
-    status = _segment_state(len(sku_ids), len(registered), len(complete), bool(registered or pairs or not_bought))
+    agotado = [i for i in sku_ids if _is_agotado(actions.get(i))]
+    complete = [a for a in registered if a.sku_id in with_after] + not_bought + \
+        [i for i in agotado if _agotado_done(actions[i])]
+    status = _segment_state(len(sku_ids), len(registered), len(complete), bool(registered or pairs or not_bought or agotado))
     if status == "completado" and not enc["ok"]:
         status = "en_progreso"
     return {
@@ -517,6 +534,8 @@ def _segment_summary(db: Session, visit: StoreVisit, segment: str) -> dict:
         "skus_total": len(sku_ids),
         "skus_pending_photo": len(unclassified),  # > 0: still in the "fotos antes" gate
         "skus_no_se_compra": len(not_bought),
+        "skus_agotado": len(agotado),
+        "skus_agotado_sin_cajas": sum(1 for i in agotado if not _agotado_done(actions[i])),
         "skus_reported": len(registered),
         "skus_with_before_photo": len(in_pair),
         "skus_with_after_photo": len(with_after),
@@ -551,9 +570,10 @@ def get_sku_report(
         a = actions.get(sku_id)
         if not _is_registered(a):
             return {"cajas_puestas": None, "cajas_faltaron": None, "no_se_compra": _is_not_bought(a),
-                    "cajas_puestas_at": None, "cajas_faltaron_at": None}
+                    "agotado": _is_agotado(a), "cajas_puestas_at": None, "cajas_faltaron_at": None}
         return {
             "no_se_compra": False,
+            "agotado": _is_agotado(a),
             "cajas_puestas": a.cajas_puestas,
             "cajas_faltaron": a.cajas_faltaron,
             "cajas_puestas_at": _iso(a.cajas_puestas_at),
@@ -610,6 +630,8 @@ def save_sku_report(
         action = existing.get(sku_id)
         if _is_not_bought(action):
             raise HTTPException(status_code=400, detail=f"SKU {sku_id} está marcado como 'No se compra'")
+        if _is_agotado(action) and item.cajas_puestas != 0:
+            raise HTTPException(status_code=400, detail=f"SKU {sku_id} está agotado: las cajas puestas deben ser 0")
         changed_counts = action is None or (action.cajas_puestas, action.cajas_faltaron) != (item.cajas_puestas, item.cajas_faltaron)
         if unclassified and changed_counts:
             raise HTTPException(
@@ -633,7 +655,16 @@ def save_sku_report(
         registered = item is not None and item.cajas_puestas is not None
 
         if _is_not_bought(action):
-            continue  # changed only through /sku-report/no-se-compra
+            continue  # changed only through /sku-report/sin-foto
+        if not registered and _is_agotado(action):
+            # Clearing an agotado SKU's counts keeps the mark (it's removed through /sku-report/sin-foto)
+            if not submitted:
+                for field in COUNT_FIELDS:
+                    if getattr(action, field) is not None:
+                        log(sku_id, field, getattr(action, field), None)
+                        setattr(action, field, None)
+                        setattr(action, f"{field}_at", now)
+            continue
         if not registered:
             # Un-registering a SKU after submission would make the visit incomplete
             if action is not None and not submitted:
@@ -744,6 +775,9 @@ def _check_pair_skus(db: Session, visit: StoreVisit, segment: str, sku_ids: list
     not_bought = sorted(i for i in sku_ids if _is_not_bought(actions.get(i)))
     if not_bought:
         raise HTTPException(status_code=400, detail=f"SKUs marcados como 'No se compra': {not_bought}")
+    agotados = sorted(i for i in sku_ids if _is_agotado(actions.get(i)))
+    if agotados:
+        raise HTTPException(status_code=400, detail=f"SKUs marcados como 'Agotado': {agotados}. Quite la marca primero.")
     for pair in _segment_pairs(db, visit.id, segment):
         taken = set(sku_ids) & set(pair["sku_ids"])
         if pair["group_id"] != group_id and taken:
@@ -933,22 +967,26 @@ def set_encargado(
     return _segment_summary(db, visit, req.segment)
 
 
-@router.put("/{visit_id}/sku-report/no-se-compra")
-def set_no_se_compra(
+@router.put("/{visit_id}/sku-report/sin-foto")
+def set_sin_foto(
     visit_id: int,
-    req: NoSeCompraUpdate,
+    req: SinFotoUpdate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Mark (or unmark) a SKU as approved for the store but not being bought.
-    Such a SKU needs no photos or counts. A SKU already in a góndola must be removed from it first."""
+    """Mark why an approved SKU isn't in any photo ("No está en la foto"):
+    - "no_se_compra": the store doesn't buy it; it needs no photos or counts.
+    - "agotado": the store carries it but has no inventory; it needs no photos,
+      its cajas puestas are 0 and it needs at least 1 caja para ordenar.
+    - null: clear the mark (the SKU then needs a góndola again).
+    A SKU already in a góndola must be removed from it first. Changing the mark clears its counts."""
     _check_segment(req.segment)
     visit = _editable_visit_for_photos(db, visit_id, current_user)
     sku_ids, actions, pairs, _ = _segment_gate(db, visit, req.segment)
     if req.sku_id not in sku_ids:
         raise HTTPException(status_code=400, detail="SKU no aprobado para esta sección")
     pair = next((p for p in pairs if req.sku_id in p["sku_ids"]), None)
-    if req.no_se_compra and pair:
+    if req.motivo and pair:
         raise HTTPException(
             status_code=400,
             detail=f"Este SKU está en la Góndola {pair['number']}. Quítelo de la góndola primero.",
@@ -956,8 +994,8 @@ def set_no_se_compra(
 
     now = datetime.utcnow()
     action = actions.get(req.sku_id)
-    was = _is_not_bought(action)
-    if was == req.no_se_compra:
+    was = _sin_foto(action)
+    if was == req.motivo:
         return _segment_summary(db, visit, req.segment)
 
     def log(field, old, new):
@@ -966,28 +1004,49 @@ def set_no_se_compra(
             field=field, old_value=old, new_value=new, changed_by=current_user.id, changed_at=now,
         ))
 
-    if req.no_se_compra:
-        if action is None:
-            sku = db.query(SKU).get(req.sku_id)
-            action = VisitSKUAction(
-                visit_id=visit.id, store_id=visit.store_id, sku_id=req.sku_id, segment=req.segment,
-                sku_name=sku.name, sku_code=sku.barcode,
-            )
-            db.add(action)
-        for field in COUNT_FIELDS:  # a SKU that isn't bought has no counts
+    if action is None:
+        sku = db.query(SKU).get(req.sku_id)
+        action = VisitSKUAction(
+            visit_id=visit.id, store_id=visit.store_id, sku_id=req.sku_id, segment=req.segment,
+            sku_name=sku.name, sku_code=sku.barcode,
+        )
+        db.add(action)
+    if req.motivo or was:  # a new or removed mark starts the counts over
+        for field in COUNT_FIELDS:
             if getattr(action, field) is not None:
                 log(field, getattr(action, field), None)
                 setattr(action, field, None)
                 setattr(action, f"{field}_at", now)
-        action.no_se_compra = True
-    else:
-        action.no_se_compra = False
-        if action.cajas_puestas is None:
-            db.delete(action)
+    action.no_se_compra = req.motivo == "no_se_compra"
+    action.agotado = req.motivo == "agotado"
     action.updated_at = now
-    log("no_se_compra", int(was), int(req.no_se_compra))
+    for field, name in (("no_se_compra", "no_se_compra"), ("agotado", "agotado")):
+        old, new = int(was == name), int(req.motivo == name)
+        if old != new:
+            log(field, old, new)
+    if not req.motivo:  # no mark and (now) no counts: nothing left to keep
+        db.delete(action)
     db.commit()
     return _segment_summary(db, visit, req.segment)
+
+
+@router.put("/{visit_id}/sku-report/no-se-compra")
+def set_no_se_compra(
+    visit_id: int,
+    req: NoSeCompraUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Older form of /sku-report/sin-foto for "No se compra" only (kept for cached apps)."""
+    if not req.no_se_compra:
+        visit = _editable_visit_for_photos(db, visit_id, current_user)
+        _check_segment(req.segment)
+        action = _report_actions(db, visit.id, req.segment).filter(VisitSKUAction.sku_id == req.sku_id).first()
+        if not _is_not_bought(action):  # only clears a "No se compra" mark
+            return _segment_summary(db, visit, req.segment)
+    return set_sin_foto(visit_id, SinFotoUpdate(segment=req.segment, sku_id=req.sku_id,
+                                                motivo="no_se_compra" if req.no_se_compra else None),
+                        db, current_user)
 
 
 @router.put("/{visit_id}/notes")

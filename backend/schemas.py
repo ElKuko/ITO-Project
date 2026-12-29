@@ -1,7 +1,7 @@
 """Pydantic schemas for request/response validation."""
 
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -243,6 +243,13 @@ class NoSeCompraUpdate(BaseModel):
     segment: str
     sku_id: int
     no_se_compra: bool
+
+
+class SinFotoUpdate(BaseModel):
+    """Why an approved SKU isn't in any photo: "no_se_compra", "agotado", or null to clear it."""
+    segment: str
+    sku_id: int
+    motivo: Optional[Literal["no_se_compra", "agotado"]] = None
 
 
 class PhotoPairSkus(BaseModel):

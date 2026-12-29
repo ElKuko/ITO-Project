@@ -306,13 +306,16 @@ def get_cajas_report(
         }[group_by]
         g = groups.setdefault(key, {"key": key, "label": label, "p": 0, "f": 0, "skus": 0, "visits": set(),
                                     "last": None, "region": v.store.region if v.store else None,
-                                    "nsc": set(), "nsc_records": 0})
+                                    "nsc": set(), "nsc_records": 0, "agotado": set(), "agotado_records": 0})
         g["last"] = max(g["last"], v.start_time) if g["last"] else v.start_time
         g["visits"].add(v.id)
         if a.cajas_puestas is None or a.cajas_faltaron is None:  # marked "No se compra"
             g["nsc"].add((v.store_id, a.sku_id))
             g["nsc_records"] += 1
             continue
+        if a.agotado:  # out of stock: counted (0 puestas, the boxes to order) and tracked
+            g["agotado"].add((v.store_id, a.sku_id))
+            g["agotado_records"] += 1
         g["p"] += a.cajas_puestas
         g["f"] += a.cajas_faltaron
         g["skus"] += 1
@@ -339,6 +342,8 @@ def get_cajas_report(
          # distinct store–SKU pairs marked "No se compra" (for a SKU row: stores not buying it);
          # no_se_compra_records: how many times it was marked (one per visit)
          "no_se_compra": len(g["nsc"]), "no_se_compra_records": g["nsc_records"],
+         # same for SKUs marked "Agotado" (carried but out of stock)
+         "agotado": len(g["agotado"]), "agotado_records": g["agotado_records"],
          **_rates(g["p"], g["f"])}
         for g in groups.values()
     ]
@@ -351,6 +356,8 @@ def get_cajas_report(
                    "sku_records": sum(1 for a, _ in rows if a.cajas_puestas is not None and a.cajas_faltaron is not None),
                    "no_se_compra": len({(v.store_id, a.sku_id) for a, v in rows
                                         if a.cajas_puestas is None or a.cajas_faltaron is None}),
+                   "agotado": len({(v.store_id, a.sku_id) for a, v in rows
+                                   if a.agotado and a.cajas_puestas is not None}),
                    **comm_counts({v.id for _, v in rows}), **_rates(total_p, total_f)},
         "rows": result,
     }
@@ -441,6 +448,7 @@ def get_cajas_records(
             "sku_code": a.sku_code,
             "sku_name": a.sku_name or (a.sku.name if a.sku else None),
             "no_se_compra": bool(a.no_se_compra),
+            "agotado": bool(a.agotado),
             "cajas_puestas": a.cajas_puestas,
             "cajas_faltaron": a.cajas_faltaron,
             "cajas_puestas_at": iso(a.cajas_puestas_at),

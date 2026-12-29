@@ -683,3 +683,81 @@ def test_ruta_centro_norte_and_alternating_tuesdays(monkeypatch):
     route.merchandiser_id = previous_owner
     db.commit()
     db.close()
+
+
+def test_agotado_skips_photos_and_needs_boxes_to_order():
+    """"No está en la foto" → Agotado: no photo needed, 0 puestas, at least 1 caja para ordenar."""
+    merch, admin = login("merch1", "merch123"), login("admin", "admin123")
+    db = SessionLocal()
+    from backend.models import StoreVisit
+    visited = {v.store_id for v in db.query(StoreVisit.store_id)}
+    store_id = next(st.id for st in db.query(Store).order_by(Store.id) if st.id not in visited)
+    db.query(StoreSKUApproval).filter_by(store_id=store_id).delete()
+    shown, agotado, nsc = [s.id for s in db.query(SKU).filter_by(section="produce", is_active=True).limit(3)]
+    for sku_id in (shown, agotado, nsc):
+        db.add(StoreSKUApproval(store_id=store_id, sku_id=sku_id, quarter=_current_quarter()))
+    db.commit()
+    db.close()
+    r = client.post("/api/visits/start", json={"store_id": store_id}, headers=merch)
+    assert r.status_code == 200, r.text
+    visit = r.json()["visit_id"]
+    base = f"/api/visits/{visit}/sku-report"
+
+    def sin_foto(sku_id, motivo, expect=200):
+        r = client.put(f"{base}/sin-foto", headers=merch, json={"segment": "produce", "sku_id": sku_id, "motivo": motivo})
+        assert r.status_code == expect, r.text
+        return r.json()
+
+    def save(items, expect=200):
+        r = client.put(base, headers=merch, json={"segment": "produce", "items": [
+            {"sku_id": k, "cajas_puestas": p, "cajas_faltaron": f} for k, (p, f) in items.items()]})
+        assert r.status_code == expect, r.text
+        return r.json()
+
+    pair = foto_antes(visit, merch, "produce", [shown])
+    # The leftover SKUs are tagged without another photo; that opens the photo gate
+    assert sin_foto(agotado, "agotado")["skus_pending_photo"] == 1
+    sin_foto(nsc, "no_se_compra")
+    s = sin_foto(nsc, "agotado")  # change of mind…
+    assert (s["skus_agotado"], s["skus_no_se_compra"]) == (2, 0)
+    s = sin_foto(nsc, "no_se_compra")
+    assert (s["skus_pending_photo"], s["skus_agotado"], s["skus_no_se_compra"]) == (0, 1, 1)
+    # A SKU in a góndola can't be marked, and an agotado SKU can't go in a góndola
+    sin_foto(shown, "agotado", expect=400)
+    foto_antes(visit, merch, "produce", [agotado], expect=400)
+
+    rows = {s["id"]: s for s in client.get(f"{base}?segment=produce", headers=merch).json()["skus"]}
+    assert rows[agotado]["agotado"] and not rows[agotado]["no_se_compra"]
+    # Agotado: puestas must be 0; 0 para ordenar saves but the section isn't complete
+    save({shown: (2, 0), agotado: (1, 3)}, expect=400)
+    s = save({shown: (2, 0), agotado: (0, 0)})
+    foto_despues(visit, merch, pair["group_id"])
+    set_encargado(visit, merch, "produce")
+    s = client.get(f"{base}/summary", headers=merch).json()
+    produce = next(x for x in s if x["segment"] == "produce")
+    assert (produce["status"], produce["skus_agotado_sin_cajas"]) == ("en_progreso", 1)
+    assert client.put(f"/api/visits/{visit}/complete", json={}, headers=merch).status_code == 400
+    s = save({shown: (2, 0), agotado: (0, 4)})
+    assert (s["status"], s["skus_complete"], s["cajas_faltaron"]) == ("completado", 3, 4)
+    # Clearing the counts keeps the mark
+    save({shown: (2, 0), agotado: (None, None)})
+    rows = {s["id"]: s for s in client.get(f"{base}?segment=produce", headers=merch).json()["skus"]}
+    assert rows[agotado]["agotado"] and rows[agotado]["cajas_faltaron"] is None
+    save({shown: (2, 0), agotado: (0, 4)})
+    assert client.put(f"/api/visits/{visit}/complete", json={}, headers=merch).status_code == 200
+
+    # Agotado boxes go to the seller and into the para ordenar totals
+    comm = client.get(f"/api/visits/{visit}/communication", headers=merch).json()
+    items = [i for m in comm["messages"] for i in m["items"]]
+    assert [i["cajas"] for i in items if i["sku_id"] == agotado] == [4]
+    assert next(i for i in items if i["sku_id"] == agotado)["agotado"]
+    texts = [m["message_text"] for m in comm["messages"] if any(i["sku_id"] == agotado for i in m["items"])]
+    assert all(t is None or "(agotado en tienda)" in t for t in texts)
+    rep = client.get(f"/api/reports/cajas?group_by=store&store_id={store_id}", headers=admin).json()
+    (row,) = rep["rows"]
+    assert (row["agotado"], row["no_se_compra"], row["cajas_puestas"], row["cajas_faltaron"]) == (1, 1, 2, 4)
+    assert rep["totals"]["agotado"] == 1
+    records = client.get(f"/api/reports/cajas/records?store_id={store_id}", headers=admin).json()
+    assert [r["sku_id"] for r in records if r["agotado"]] == [agotado]
+    # Locked after submission
+    sin_foto(agotado, None, expect=400)

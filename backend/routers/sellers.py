@@ -69,7 +69,8 @@ def _message_text(visit: StoreVisit, merchandiser: str, items: list[dict], total
             f"BHI Item {i['bhi_item_id']}" if i.get("bhi_item_id") else "",
             f"Vendor {i['bhi_vendor_id']}" if i.get("bhi_vendor_id") else "",
         ) if part)
-        return f"- {i['sku_name']}: {i['cajas']} caja{'s' if i['cajas'] != 1 else ''}" + (f"\n  {ids}" if ids else "")
+        agotado = " (agotado en tienda)" if i.get("agotado") else ""
+        return f"- {i['sku_name']}: {i['cajas']} caja{'s' if i['cajas'] != 1 else ''}{agotado}" + (f"\n  {ids}" if ids else "")
 
     lines = "\n".join(line(i) for i in items)
     store = visit.store.name if visit.store else f"Tienda {visit.store_id}"
@@ -104,7 +105,7 @@ def generate_seller_messages(db: Session, visit: StoreVisit) -> str:
             "upc": a.sku_code or (a.sku.barcode if a.sku else None),
             "bhi_vendor_id": a.sku.bhi_vendor_id if a.sku else None,
             "bhi_item_id": a.sku.bhi_item_id if a.sku else None,
-            "segment": a.segment, "cajas": a.cajas_faltaron,
+            "segment": a.segment, "cajas": a.cajas_faltaron, "agotado": bool(a.agotado),
         })
 
     merchandiser = visit.user.full_name if visit.user else ""

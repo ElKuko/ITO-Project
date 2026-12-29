@@ -203,6 +203,9 @@ class VisitSKUAction(Base):
     cajas_faltaron = Column(Integer, nullable=True)  # "Cajas para ordenar": fit on the shelf but no inventory
     # Approved for the store, but the store isn't buying it: no photos or counts needed
     no_se_compra = Column(Boolean, nullable=True)
+    # The store carries it but there's no inventory, so it isn't in any photo:
+    # no photos needed, 0 cajas puestas and at least 1 caja para ordenar
+    agotado = Column(Boolean, nullable=True)
     cajas_puestas_at = Column(DateTime, nullable=True)  # UTC, last time cajas_puestas was entered/changed
     cajas_faltaron_at = Column(DateTime, nullable=True)  # UTC, last time cajas_faltaron was entered/changed
     updated_at = Column(DateTime, nullable=True)  # UTC, last change to either count

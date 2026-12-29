@@ -1188,14 +1188,14 @@ function renderCajasSummary(reports, summaries) {
         return `<tr class="is-pending"><td>${escapeHtml(sku.name)}</td><td class="num" colspan="2">No se compra</td></tr>`;
       }
       return `<tr class="${reg ? '' : 'is-pending'}">
-        <td>${escapeHtml(sku.name)}</td>
+        <td>${escapeHtml(sku.name)}${isAgotado(report, sku.id) ? ' <span class="comm-chip is-agotado">📦 Agotado</span>' : ''}</td>
         <td class="num">${reg ? c.p : '—'}</td>
         <td class="num ${reg && c.f > 0 ? 'skr-f' : ''}">${reg ? c.f : '—'}</td>
       </tr>`;
     }).join('');
     return `
       <div class="cajas-section">
-        <div class="cajas-section-head"><strong>${SEGMENT_LABELS_NEW[s.segment]}</strong><span>${s.skus_reported} de ${s.skus_total} SKUs${s.skus_no_se_compra ? ` · ${s.skus_no_se_compra} no se compra${s.skus_no_se_compra === 1 ? '' : 'n'}` : ''}</span></div>
+        <div class="cajas-section-head"><strong>${SEGMENT_LABELS_NEW[s.segment]}</strong><span>${s.skus_reported} de ${s.skus_total} SKUs${s.skus_no_se_compra ? ` · ${s.skus_no_se_compra} no se compra${s.skus_no_se_compra === 1 ? '' : 'n'}` : ''}${s.skus_agotado ? ` · ${s.skus_agotado} agotado${s.skus_agotado === 1 ? '' : 's'}` : ''}</span></div>
         <div class="cajas-encargado">Encargado del área: <b>${s.encargado ? escapeHtml(s.encargado) : '—'}</b></div>
         <table class="cajas-table">
           <thead><tr><th scope="col">SKU</th><th scope="col" class="num">Puestas</th><th scope="col" class="num">Para ordenar</th></tr></thead>
@@ -1608,6 +1608,9 @@ function startCajasEdit() {
       }
       const input = (key, label) => `<input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4"
         aria-label="${label} — ${escapeHtml(sku.name)}" data-segment="${s.segment}" data-sku="${sku.id}" data-key="${key}" value="${c[key] ?? ''}">`;
+      if (isAgotado(report, sku.id)) {  // agotado: puestas stay 0
+        return `<tr><td>${escapeHtml(sku.name)} <span class="comm-chip is-agotado">📦 Agotado</span></td><td class="num">0</td><td class="num">${input('f', 'Cajas para ordenar')}</td></tr>`;
+      }
       return `<tr><td>${escapeHtml(sku.name)}</td><td class="num">${input('p', 'Cajas puestas')}</td><td class="num">${input('f', 'Cajas para ordenar')}</td></tr>`;
     }).join('');
     return `<div class="cajas-section">
@@ -1637,7 +1640,13 @@ async function saveCajasEdit(btn) {
       toast('Cada conteo debe ser un número entero (0 o más)');
       return;
     }
-    reports[input.dataset.segment].counts[input.dataset.sku][input.dataset.key] = parseInt(input.value, 10);
+    const report = reports[input.dataset.segment];
+    if (isAgotado(report, Number(input.dataset.sku)) && parseInt(input.value, 10) < 1) {
+      input.focus();
+      toast('Un SKU agotado necesita al menos 1 caja para ordenar');
+      return;
+    }
+    report.counts[input.dataset.sku][input.dataset.key] = parseInt(input.value, 10);
   }
   btn.disabled = true;
   btn.textContent = 'Guardando…';
@@ -1664,7 +1673,7 @@ async function showCajasHistory(visitId) {
   el.innerHTML = '<p class="meta">Cargando historial…</p>';
   try {
     const events = await apiGet(`/visits/${visitId}/sku-report/history`);
-    const fieldLabel = { cajas_puestas: 'Puestas', cajas_faltaron: 'Faltaron' };
+    const fieldLabel = { cajas_puestas: 'Puestas', cajas_faltaron: 'Para ordenar', no_se_compra: 'No se compra', agotado: 'Agotado' };
     const val = x => (x === null ? '—' : x);
     el.innerHTML = events.length ? `<ul class="cajas-history">${events.map(e => `
       <li>${formatPrDate(e.changed_at, { dateStyle: 'short', timeStyle: 'short' })} · ${escapeHtml(e.changed_by || '')}${e.after_submission ? ' (corrección)' : ''}<br>
@@ -1955,7 +1964,9 @@ function sortDashboardBy(value) {
 // (Sending is required to close a visit, so "not sent" isn't tracked here.)
 function commBadges(r, perVisit = false) {
   const chips = [commChip(r, perVisit), !perVisit && r.no_se_compra
-    ? `<span class="comm-chip is-nsc">🚫 ${r.no_se_compra} SKU${r.no_se_compra === 1 ? '' : 's'} no se compra${r.no_se_compra === 1 ? '' : 'n'}</span>` : ''].filter(Boolean);
+    ? `<span class="comm-chip is-nsc">🚫 ${r.no_se_compra} SKU${r.no_se_compra === 1 ? '' : 's'} no se compra${r.no_se_compra === 1 ? '' : 'n'}</span>` : '',
+    !perVisit && r.agotado
+    ? `<span class="comm-chip is-agotado">📦 ${r.agotado} agotado${r.agotado === 1 ? '' : 's'}</span>` : ''].filter(Boolean);
   return chips.length ? `<span class="comm-chips">${chips.join('')}</span>` : '';
 }
 
@@ -2171,7 +2182,7 @@ async function loadCajasStoreDetail(storeId) {
           <td>${escapeHtml(s.label || 'SKU ' + s.key)}</td>
           <td class="num" colspan="2">🚫 No se compra${s.no_se_compra_records > 1 ? ` (${s.no_se_compra_records} visitas)` : ''}</td>
 </tr>` : `<tr>
-          <td>${escapeHtml(s.label || 'SKU ' + s.key)}${s.no_se_compra ? ` <span class="comm-chip is-nsc">No se compra en ${s.no_se_compra_records} visita${s.no_se_compra_records === 1 ? '' : 's'}</span>` : ''}</td>
+          <td>${escapeHtml(s.label || 'SKU ' + s.key)}${s.no_se_compra ? ` <span class="comm-chip is-nsc">No se compra en ${s.no_se_compra_records} visita${s.no_se_compra_records === 1 ? '' : 's'}</span>` : ''}${s.agotado ? ` <span class="comm-chip is-agotado">📦 Agotado en ${s.agotado_records} visita${s.agotado_records === 1 ? '' : 's'}</span>` : ''}</td>
           <td class="num">${s.cajas_puestas}</td>
           <td class="num ${s.cajas_faltaron ? 'skr-f' : ''}">${s.cajas_faltaron}</td>
 </tr>`).join('')}</tbody>
@@ -3219,7 +3230,7 @@ function renderDetalleReport(records) {
       if (shown++ >= DETALLE_SCREEN_LIMIT) break;
       html.push(`<tr>
         <td>${escapeHtml(SEGMENT_LABELS_NEW[row.section_id] || row.section_id || '')}</td>
-        <td>${escapeHtml(row.sku_name || '')}${row.corrected_by_admin ? ' <span class="detalle-tag">corregido</span>' : ''}</td>
+        <td>${escapeHtml(row.sku_name || '')}${row.agotado ? ' <span class="detalle-tag is-agotado">agotado</span>' : ''}${row.corrected_by_admin ? ' <span class="detalle-tag">corregido</span>' : ''}</td>
         ${row.no_se_compra
           ? '<td class="num detalle-nsc" colspan="2">No se compra</td>'
           : `<td class="num">${row.cajas_puestas}</td>
@@ -3253,6 +3264,7 @@ function downloadDetalleCsv() {
     ['Encargado (apellido)', r => r.encargado_apellido || ''],
     ['Código SKU', r => r.sku_code], ['SKU', r => r.sku_name],
     ['No se compra', r => (r.no_se_compra ? 'Sí' : 'No')],
+    ['Agotado', r => (r.agotado ? 'Sí' : 'No')],
     ['Cajas puestas', r => r.cajas_puestas ?? ''], ['Cajas para ordenar', r => r.cajas_faltaron ?? ''],
     ['Hora conteo puestas', r => prParts(r.cajas_puestas_at).time],
     ['Hora conteo para ordenar', r => prParts(r.cajas_faltaron_at).time],
@@ -5899,6 +5911,7 @@ async function loadSkuReport(segment, visitId = visitState.visitId) {
     editable: data.editable,
     counts: Object.fromEntries(data.skus.map(s => [s.id, { p: s.cajas_puestas, f: s.cajas_faltaron }])),
     notBought: new Set(data.skus.filter(s => s.no_se_compra).map(s => s.id)),
+    agotado: new Set(data.skus.filter(s => s.agotado).map(s => s.id)),
     encargadoNombre: data.encargado_nombre || '',
     encargadoApellido: data.encargado_apellido || '',
     pairs: data.pairs,
@@ -5922,9 +5935,46 @@ function isNotBought(report, skuId) {
   return report.notBought.has(skuId);
 }
 
-// Photo gate: before any counting, every SKU needs a foto antes (a góndola) or a "No se compra" mark.
+// Agotado: the store carries it but has no inventory, so it can't be in a photo.
+// 0 cajas puestas and at least 1 caja para ordenar.
+function isAgotado(report, skuId) {
+  return !!report.agotado?.has(skuId);
+}
+
+// "No está en la foto": why a SKU has no góndola — 'no_se_compra', 'agotado' or null.
+function sinFotoMotivo(report, skuId) {
+  return isNotBought(report, skuId) ? 'no_se_compra' : isAgotado(report, skuId) ? 'agotado' : null;
+}
+
+function sinFotoMap(report) {
+  return new Map(report.skus.map(s => [s.id, sinFotoMotivo(report, s.id)]).filter(([, m]) => m));
+}
+
+const SIN_FOTO_LABELS = { no_se_compra: '🚫 No se compra', agotado: '📦 Agotado' };
+
+// The "No está en la foto" button; when open (whyOpen) it shows the two reasons underneath.
+// onChoose(motivo) is the name of a global function taking (skuId, motivo); onToggle(skuId) opens/closes it.
+function sinFotoControl(skuId, motivo, whyOpen, onChoose, onToggle) {
+  const btn = `<button type="button" class="skr-nsc ${motivo ? 'is-on' : ''} ${motivo === 'agotado' ? 'is-agotado' : ''}"
+    aria-expanded="${whyOpen}" onclick="${onToggle}(${skuId})">${motivo ? SIN_FOTO_LABELS[motivo] : 'No está en la foto'}</button>`;
+  if (!whyOpen) return { btn, panel: '' };
+  const opt = (m, text, sub) => `<button type="button" class="skr-why-opt ${motivo === m ? 'is-on' : ''}"
+    aria-pressed="${motivo === m}" onclick="${onChoose}(${skuId}, ${m ? `'${m}'` : 'null'})"><b>${text}</b>${sub ? `<span>${sub}</span>` : ''}</button>`;
+  return {
+    btn,
+    panel: `<div class="skr-why" role="group" aria-label="¿Por qué no está en la foto?">
+      <div class="skr-why-q">¿Por qué no está en la foto?</div>
+      ${opt('no_se_compra', '🚫 No se compra', 'La tienda no lo trae')}
+      ${opt('agotado', '📦 Agotado', 'La tienda lo trae, pero no hay inventario')}
+      ${motivo ? opt(null, 'Quitar marca', 'Sí va en una foto') : ''}
+    </div>`,
+  };
+}
+
+// Photo gate: before any counting, every SKU needs a foto antes (a góndola) or a
+// "No está en la foto" mark (No se compra or Agotado).
 function unclassifiedSkus(report) {
-  return report.skus.filter(s => !isNotBought(report, s.id) && !pairOfSku(report, s.id));
+  return report.skus.filter(s => !sinFotoMotivo(report, s.id) && !pairOfSku(report, s.id));
 }
 
 function isSkuRegistered(c) {
@@ -5939,6 +5989,10 @@ function pairOfSku(report, skuId) {
 // What a SKU still needs before its section can be completed.
 function skuMissingSteps(report, skuId) {
   if (isNotBought(report, skuId)) return [];
+  if (isAgotado(report, skuId)) {
+    const c = report.counts[skuId];
+    return isSkuRegistered(c) && c.f >= 1 ? [] : ['para ordenar'];
+  }
   const missing = [];
   const pair = pairOfSku(report, skuId);
   if (!isSkuRegistered(report.counts[skuId])) missing.push('conteo');
@@ -5955,6 +6009,9 @@ function skuReportItems(report) {
   return report.skus.map(sku => {
     const c = report.counts[sku.id];
     if (isNotBought(report, sku.id)) return { sku_id: sku.id, cajas_puestas: null, cajas_faltaron: null };
+    if (isAgotado(report, sku.id)) {  // nothing could go on the shelf
+      return { sku_id: sku.id, cajas_puestas: c.f === null ? null : 0, cajas_faltaron: c.f };
+    }
     return { sku_id: sku.id, cajas_puestas: c.p, cajas_faltaron: c.f };
   });
 }
@@ -6036,6 +6093,7 @@ async function completarSeccion(btn) {
     const parts = [
       need('conteo') && `${need('conteo')} sin conteo`,
       need('foto antes') && `${need('foto antes')} sin góndola (foto antes)`,
+      need('para ordenar') && `${need('para ordenar')} agotado${need('para ordenar') === 1 ? '' : 's'} sin cajas para ordenar (mínimo 1)`,
       report.pairs.some(p => !p.despues) &&
         `góndola ${report.pairs.filter(p => !p.despues).map(p => p.number).join(', ')} sin foto después`,
     ].filter(Boolean).join(', ');
@@ -6139,7 +6197,14 @@ function renderSkuReport() {
     listEl.innerHTML = `<p class="skr-empty">${emptyMsg}</p>`;
   } else {
     const notBought = visible.filter(s => isNotBought(report, s.id));
+    const agotados = visible.filter(s => isAgotado(report, s.id));
     listEl.innerHTML = report.pairs.map(pair => renderGondola(pair, report, visibleIds)).join('') +
+      (agotados.length ? `
+        <section class="gnd gnd-agotado" aria-label="Agotados">
+          <div class="gnd-head"><div><div class="gnd-title">📦 Agotados</div>
+            <div class="gnd-sub">Sin inventario en la tienda: indique las cajas para ordenar (mínimo 1)</div></div></div>
+          <div class="gnd-skus">${agotados.map(sku => renderSkuCard(sku, report)).join('')}</div>
+        </section>` : '') +
       (notBought.length ? `
         <section class="gnd gnd-nsc" aria-label="No se compra">
           <div class="gnd-head"><div><div class="gnd-title">No se compra</div>
@@ -6158,17 +6223,26 @@ function renderPhotoGate(report, pendingPhoto) {
   const total = report.skus.length;
   const done = total - pendingPhoto.length;
   const nsc = report.skus.filter(s => isNotBought(report, s.id)).length;
+  const ago = report.skus.filter(s => isAgotado(report, s.id)).length;
+  const marked = report.skus.filter(s => sinFotoMotivo(report, s.id));
+  const row = sku => {
+    const ctl = sinFotoControl(sku.id, sinFotoMotivo(report, sku.id), skuReport.whyFor === sku.id, 'setSinFoto', 'toggleGateWhy');
+    return `<li class="skr-left-item ${ctl.panel ? 'is-open' : ''}">
+      <div class="skr-left-row"><span class="skr-check-name">${escapeHtml(sku.name)}</span>${ctl.btn}</div>${ctl.panel}</li>`;
+  };
   el.innerHTML = `
     <section class="skr-gate-card" aria-labelledby="skr-gate-title">
       <div class="skr-gate-step">Fotos antes</div>
       <h3 id="skr-gate-title">Fotografíe cada góndola antes de trabajar</h3>
-      <p>Tome una foto y marque los SKUs que aparecen en ella. Si un SKU está aprobado pero la tienda no lo compra,
-        márquelo <b>No se compra</b> en la misma lista. Repita hasta cubrir todos los SKUs.</p>
+      <p>Tome una foto y marque los SKUs que aparecen en ella. Si un SKU no aparece en ninguna foto, toque
+        <b>No está en la foto</b> y escoja <b>No se compra</b> o <b>Agotado</b>. No hace falta tomar otra foto.</p>
       <div class="skr-gate-progress" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}"
         aria-label="SKUs listos"><span style="width:${total ? (done / total) * 100 : 0}%"></span></div>
-      <div class="skr-gate-count"><b>${done} de ${total}</b> SKUs listos${nsc ? ` · ${nsc} no se compra${nsc === 1 ? '' : 'n'}` : ''}</div>
+      <div class="skr-gate-count"><b>${done} de ${total}</b> SKUs listos${nsc ? ` · ${nsc} no se compra${nsc === 1 ? '' : 'n'}` : ''}${ago ? ` · ${ago} agotado${ago === 1 ? '' : 's'}` : ''}</div>
       <button type="button" class="skr-save is-ready skr-gate-cta" onclick="startPhotoPair()">${SKR_ICON_CAMERA} Tomar foto antes</button>
-      <div class="skr-gate-left"><b>Faltan ${pendingPhoto.length}:</b> ${pendingPhoto.map(s => escapeHtml(s.name)).join(' · ')}</div>
+      <div class="skr-gate-left"><b>Faltan ${pendingPhoto.length}</b> · si alguno no está en la foto, márquelo aquí:</div>
+      <ul class="skr-left-list">${pendingPhoto.map(row).join('')}</ul>
+      ${marked.length ? `<div class="skr-gate-left">Marcados sin foto:</div><ul class="skr-left-list">${marked.map(row).join('')}</ul>` : ''}
     </section>
     ${report.pairs.length ? `<ul class="skr-gate-list">${report.pairs.map(pair => `
       <li class="skr-gate-item">
@@ -6307,7 +6381,34 @@ function renderSkuCard(sku, report) {
           <div class="skr-name">${name}</div>
           <div class="skr-pending-label">Aprobado, pero la tienda no lo compra</div>
         </div>
-        <button type="button" class="skr-zero" onclick="setNoSeCompra(${sku.id}, false)">Deshacer</button>
+        <button type="button" class="skr-zero" onclick="setSinFoto(${sku.id}, null)">Deshacer</button>
+      </div>
+    </section>`;
+  }
+  if (isAgotado(report, sku.id)) {
+    const f = isSkuRegistered(c) ? c.f : null;
+    const ok = f !== null && f >= 1;
+    return `
+    <section class="skr-card is-agotado ${ok ? 'is-missing is-registered' : 'is-pending'}" aria-label="${name}: agotado">
+      <div class="skr-card-top">
+        <div class="skr-card-id">
+          <div class="skr-code">SKU ${escapeHtml(skuCode(sku))}</div>
+          <div class="skr-name">${name}</div>
+          <div class="skr-pending-label">📦 Agotado · 0 cajas puestas</div>
+        </div>
+        <button type="button" class="skr-zero" onclick="setSinFoto(${sku.id}, null)" aria-label="Quitar marca Agotado de ${name}">Quitar Agotado</button>
+      </div>
+      <div class="skr-steppers skr-steppers-one">
+        <div class="skr-stepper skr-stepper-f">
+          <label class="skr-stepper-label" for="skr-in-${sku.id}-f">Cajas para ordenar (mínimo 1)</label>
+          <div class="skr-stepper-row">
+            <button class="skr-dec" data-focus-key="${sku.id}-f-dec" aria-label="Restar caja para ordenar" ${!f ? 'disabled' : ''} onclick="bumpSkuCount(${sku.id}, 'f', -1)">${SKR_ICON_MINUS}</button>
+            <input class="skr-val" id="skr-in-${sku.id}-f" data-focus-key="${sku.id}-f-val" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4"
+              value="${f ?? ''}" placeholder="0" onfocus="this.select()" onchange="setSkuCount(${sku.id}, 'f', this)">
+            <button class="skr-inc" data-focus-key="${sku.id}-f-inc" aria-label="Sumar caja para ordenar" onclick="bumpSkuCount(${sku.id}, 'f', 1)">${SKR_ICON_PLUS}</button>
+          </div>
+          ${ok ? '' : '<p class="skr-agotado-hint">Indique cuántas cajas hay que ordenar.</p>'}
+        </div>
       </div>
     </section>`;
   }
@@ -6501,26 +6602,40 @@ function startPhotoPair(skuId = null) {
     openPhotoSheet({
       mode: 'new', file, url: URL.createObjectURL(file), originSkuId: skuId,
       selected: new Set(skuId ? [skuId] : []),
-      noSeCompra: new Set(currentSkuReport().notBought),
+      motivo: sinFotoMap(currentSkuReport()),
     });
   });
 }
 
-async function setNoSeCompra(skuId, value) {
+// Updates the phone's copy after the server accepted a "No está en la foto" mark (or its removal).
+function applySinFoto(report, skuId, motivo) {
+  report.notBought.delete(skuId);
+  report.agotado.delete(skuId);
+  if (motivo === 'no_se_compra') report.notBought.add(skuId);
+  if (motivo === 'agotado') report.agotado.add(skuId);
+  report.counts[skuId] = { p: null, f: null };  // a new or removed mark starts the counts over
+}
+
+function toggleGateWhy(skuId) {
+  skuReport.whyFor = skuReport.whyFor === skuId ? null : skuId;
+  renderSkuReport();
+}
+
+async function setSinFoto(skuId, motivo) {
   const report = currentSkuReport();
   const segment = workflowState.currentSegment;
+  skuReport.whyFor = null;
+  if (sinFotoMotivo(report, skuId) === motivo) { renderSkuReport(); return; }
   try {
-    await apiPut(`/visits/${visitState.visitId}/sku-report/no-se-compra`, { segment, sku_id: skuId, no_se_compra: value });
+    await saveSkuReports().catch(() => {});  // pending counts go first, so they can't overwrite the reset
+    await apiPut(`/visits/${visitState.visitId}/sku-report/sin-foto`, { segment, sku_id: skuId, motivo });
   } catch (err) {
     toast('Error: ' + err.message, 4500);
+    renderSkuReport();
     return;
   }
-  if (value) {
-    report.notBought.add(skuId);
-    report.counts[skuId] = { p: null, f: null };
-  } else {
-    report.notBought.delete(skuId);
-  }
+  applySinFoto(report, skuId, motivo);
+  if (motivo === 'agotado' && !skuReport.gated) toast('Agotado: indique las cajas para ordenar (mínimo 1).', 3500);
   const wasGated = skuReport.gated;
   renderSkuReport();
   if (wasGated && !skuReport.gated) toast('¡Fotos antes completas! Ahora registre las cajas.', 4000);
@@ -6590,10 +6705,10 @@ async function deletePhotoPair(groupId) {
 function openPhotoSheet(sheet) {
   const report = currentSkuReport();
   const inOtherPair = id => report.pairs.find(p => p.group_id !== sheet.groupId && p.sku_ids.includes(id));
-  const nscLocked = id => sheet.mode === 'edit' && isNotBought(report, id);
+  const markLocked = id => sheet.mode === 'edit' && sinFotoMotivo(report, id);
   const rank = sku => sheet.selected.has(sku.id) ? 0
     : inOtherPair(sku.id) ? 3
-    : (sheet.noSeCompra?.has(sku.id) || nscLocked(sku.id)) ? 2 : 1;
+    : (sheet.motivo?.has(sku.id) || markLocked(sku.id)) ? 2 : 1;
   sheet.order = [...report.skus].sort((a, b) => rank(a) - rank(b));
   sheet.inOtherPair = inOtherPair;
   photoSheet = sheet;
@@ -6601,7 +6716,7 @@ function openPhotoSheet(sheet) {
   document.getElementById('skr-sheet-title').textContent =
     sheet.mode === 'new' ? 'Foto antes: ¿qué SKUs aparecen?' : 'Cambiar SKUs de la góndola';
   document.querySelector('#skr-photo-sheet .skr-sheet-hint').textContent = sheet.mode === 'new'
-    ? 'Marque los productos que se ven en la foto. Si un SKU está aprobado pero la tienda no lo compra, toque "No se compra".'
+    ? 'Marque los productos que se ven en la foto. Si un SKU no aparece en ninguna foto, toque "No está en la foto" y escoja No se compra o Agotado.'
     : 'Marque los productos de esta góndola.';
   document.getElementById('skr-sheet-photo').src = sheet.url;
   renderPhotoSheetList();
@@ -6614,15 +6729,17 @@ function renderPhotoSheetList() {
   const report = currentSkuReport();
   document.getElementById('skr-sheet-list').innerHTML = sheet.order.map(sku => {
     const other = sheet.inOtherPair(sku.id);
-    const nsc = sheet.mode === 'new' ? sheet.noSeCompra.has(sku.id) : isNotBought(report, sku.id);
+    const motivo = sheet.mode === 'new' ? (sheet.motivo.get(sku.id) || null) : sinFotoMotivo(report, sku.id);
+    const nsc = !!motivo;
     const locked = other || (nsc && sheet.mode === 'edit');
+    const ctl = sheet.mode === 'new' && !other && !sheet.selected.has(sku.id)
+      ? sinFotoControl(sku.id, motivo, sheet.whyFor === sku.id, 'choosePhotoSheetMotivo', 'togglePhotoSheetWhy') : null;
     const tag = other ? `<span class="skr-photo-tag has-photo">📷 Góndola ${other.number}</span>`
-      : sheet.mode === 'edit' && nsc ? '<span class="skr-photo-tag">No se compra</span>'
-      : sheet.mode === 'new' ? `<button type="button" class="skr-nsc ${nsc ? 'is-on' : ''}" aria-pressed="${nsc}"
-          onclick="togglePhotoSheetNsc(${sku.id})">No se compra</button>` : '';
+      : sheet.mode === 'edit' && nsc ? `<span class="skr-photo-tag">${SIN_FOTO_LABELS[motivo]}</span>`
+      : ctl ? ctl.btn : '';
     return `
-    <li>
-      <div class="skr-check ${locked ? 'is-taken' : ''} ${nsc && !other ? 'is-nsc' : ''}">
+    <li class="${ctl?.panel ? 'is-open' : ''}">
+      <div class="skr-check ${locked ? 'is-taken' : ''} ${nsc && !other ? (motivo === 'agotado' ? 'is-nsc is-agotado' : 'is-nsc') : ''}">
         <label class="skr-check-main">
           <input type="checkbox" ${sheet.selected.has(sku.id) ? 'checked' : ''} ${locked || nsc ? 'disabled' : ''}
             onchange="togglePhotoSheetSku(${sku.id}, this.checked)">
@@ -6633,6 +6750,7 @@ function renderPhotoSheetList() {
         </label>
         ${tag}
       </div>
+      ${ctl?.panel || ''}
     </li>`;
   }).join('');
   updatePhotoSheetConfirm();
@@ -6641,21 +6759,32 @@ function renderPhotoSheetList() {
 function togglePhotoSheetSku(skuId, checked) {
   if (checked) photoSheet.selected.add(skuId);
   else photoSheet.selected.delete(skuId);
-  updatePhotoSheetConfirm();
+  if (photoSheet.whyFor === skuId) photoSheet.whyFor = null;
+  renderPhotoSheetList();  // a ticked SKU is in the photo: its "No está en la foto" button goes away
 }
 
-function togglePhotoSheetNsc(skuId) {
-  const set = photoSheet.noSeCompra;
-  if (set.has(skuId)) set.delete(skuId);
-  else { set.add(skuId); photoSheet.selected.delete(skuId); }
+function togglePhotoSheetWhy(skuId) {
+  photoSheet.whyFor = photoSheet.whyFor === skuId ? null : skuId;
   renderPhotoSheetList();
+}
+
+// Choices here are saved with the photo (savePhotoSheetChoices).
+function choosePhotoSheetMotivo(skuId, motivo) {
+  if (motivo) { photoSheet.motivo.set(skuId, motivo); photoSheet.selected.delete(skuId); }
+  else photoSheet.motivo.delete(skuId);
+  photoSheet.whyFor = null;
+  renderPhotoSheetList();
+}
+
+function sameMap(a, b) {
+  return a.size === b.size && [...a].every(([k, v]) => b.get(k) === v);
 }
 
 // SKUs still without a góndola or "No se compra" once this sheet's choices are saved.
 function photoSheetRemaining() {
   const report = currentSkuReport();
   return report.skus.filter(s => !photoSheet.inOtherPair(s.id) && !photoSheet.selected.has(s.id)
-    && !photoSheet.noSeCompra.has(s.id)).length;
+    && !photoSheet.motivo.has(s.id)).length;
 }
 
 function updatePhotoSheetConfirm() {
@@ -6669,7 +6798,7 @@ function updatePhotoSheetConfirm() {
     return;
   }
   const left = photoSheetRemaining();
-  const nscChanged = !sameSet(photoSheet.noSeCompra, currentSkuReport().notBought);
+  const nscChanged = !sameMap(photoSheet.motivo, sinFotoMap(currentSkuReport()));
   progress.textContent = left
     ? `En esta foto: ${n} · Quedan ${left} SKU${left === 1 ? '' : 's'} para la próxima foto`
     : `En esta foto: ${n} · Todos los SKUs quedan listos`;
@@ -6688,17 +6817,16 @@ function closePhotoSheet() {
   document.body.classList.remove('skr-sheet-open');
 }
 
-// Saves the photo's góndola and any "No se compra" changes. Returns true on success.
+// Saves the photo's góndola and any "No está en la foto" changes. Returns true on success.
 async function savePhotoSheetChoices(sheet, segment) {
   const report = skuReport.bySegment[segment];
   const base = `/visits/${visitState.visitId}`;
   try {
     for (const id of report.skus.map(s => s.id)) {
-      const want = sheet.noSeCompra.has(id);
-      if (want !== report.notBought.has(id)) {
-        await apiPut(`${base}/sku-report/no-se-compra`, { segment, sku_id: id, no_se_compra: want });
-        if (want) { report.notBought.add(id); report.counts[id] = { p: null, f: null }; }
-        else report.notBought.delete(id);
+      const want = sheet.motivo.get(id) || null;
+      if (want !== sinFotoMotivo(report, id)) {
+        await apiPut(`${base}/sku-report/sin-foto`, { segment, sku_id: id, motivo: want });
+        applySinFoto(report, id, want);
       }
     }
     if (sheet.selected.size) {
