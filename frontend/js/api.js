@@ -58,6 +58,11 @@ async function api(path, options = {}) {
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
+    if (res.status === 403 && body.detail === 'password_change_required'
+        && typeof showPasswordChange === 'function') {
+      showPasswordChange(true);
+      throw new Error('Debe cambiar su contraseña');
+    }
     const detail = typeof body.detail === 'string' ? body.detail
       : Array.isArray(body.detail) ? body.detail.map(d => d.msg).join('; ')
       : `Error del servidor (${res.status})`;

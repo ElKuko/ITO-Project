@@ -10,15 +10,22 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from ..database import get_db
+from ..files import check_image_bytes
 from ..models import ImageAnnotation, VisitPhoto, StoreVisit, User
 from ..schemas import AnnotationCreate, AnnotationOut
+from ..storage import storage
 from .auth import get_current_user
+from .chat import can_read_visit
 
 router = APIRouter(prefix="/api/annotations", tags=["annotations"])
 
-# Upload directory for annotation previews
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
+
+def _readable_visit(db: Session, visit_id: int, user: User) -> StoreVisit:
+    """The visit, if this user may see it (404 otherwise, so ids can't be probed)."""
+    visit = db.query(StoreVisit).filter(StoreVisit.id == visit_id).first()
+    if not visit or not can_read_visit(db, user, visit):
+        raise HTTPException(status_code=404, detail="Visit not found")
+    return visit
 
 
 @router.post("/", response_model=AnnotationOut)
@@ -28,15 +35,12 @@ async def create_annotation(
     current_user: User = Depends(get_current_user),
 ):
     """Create an annotation on a visit photo."""
-    # Verify photo exists
-    photo = db.query(VisitPhoto).filter(VisitPhoto.id == data.photo_id).first()
+    # The photo must belong to the visit, and the user must be allowed to see that visit
+    _readable_visit(db, data.visit_id, current_user)
+    photo = db.query(VisitPhoto).filter(VisitPhoto.id == data.photo_id,
+                                        VisitPhoto.visit_id == data.visit_id).first()
     if not photo:
         raise HTTPException(status_code=404, detail="Photo not found")
-
-    # Verify visit exists
-    visit = db.query(StoreVisit).filter(StoreVisit.id == data.visit_id).first()
-    if not visit:
-        raise HTTPException(status_code=404, detail="Visit not found")
 
     # Create annotation record
     annotation = ImageAnnotation(
@@ -65,6 +69,8 @@ async def save_annotation_preview(
     annotation = db.query(ImageAnnotation).filter(ImageAnnotation.id == annotation_id).first()
     if not annotation:
         raise HTTPException(status_code=404, detail="Annotation not found")
+    if annotation.created_by != current_user.id and current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Solo quien hizo la marca puede guardar su imagen")
 
     # Decode base64 image data
     image_data = preview_data.get("image_data", "")
@@ -80,16 +86,10 @@ async def save_annotation_preview(
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid base64 image data")
 
-    # Generate filename and save
-    filename = f"annotation_{annotation_id}_{uuid.uuid4().hex[:8]}.png"
-    filepath = os.path.join(UPLOAD_DIR, filename)
-
-    os.makedirs(UPLOAD_DIR, exist_ok=True)
-    with open(filepath, "wb") as f:
-        f.write(image_bytes)
-
-    # Update annotation with preview path
-    annotation.preview_path = f"/uploads/{filename}"
+    # Only a real image is stored, in the same (private) storage as the photos
+    ext, content_type = check_image_bytes(image_bytes)
+    filename = f"annotation_{annotation_id}_{uuid.uuid4().hex[:8]}{ext}"
+    annotation.preview_path = await storage.upload(image_bytes, filename, content_type)
     db.commit()
     db.refresh(annotation)
 
@@ -106,7 +106,7 @@ async def get_annotation(
     annotation = db.query(ImageAnnotation).filter(ImageAnnotation.id == annotation_id).first()
     if not annotation:
         raise HTTPException(status_code=404, detail="Annotation not found")
-
+    _readable_visit(db, annotation.visit_id, current_user)
     return annotation
 
 
@@ -117,6 +117,10 @@ async def get_photo_annotations(
     current_user: User = Depends(get_current_user),
 ):
     """Get all annotations for a specific photo."""
+    photo = db.query(VisitPhoto).filter(VisitPhoto.id == photo_id).first()
+    if not photo:
+        raise HTTPException(status_code=404, detail="Photo not found")
+    _readable_visit(db, photo.visit_id, current_user)
     annotations = (
         db.query(ImageAnnotation)
         .filter(ImageAnnotation.photo_id == photo_id)

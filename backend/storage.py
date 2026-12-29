@@ -15,8 +15,6 @@ Usage:
 """
 
 import os
-from typing import Optional
-
 import boto3
 from botocore.config import Config
 
@@ -47,9 +45,21 @@ class LocalStorage:
         """Get the URL for a file."""
         return f"/uploads/{filename}"
 
+    async def read(self, filename: str):
+        """The file's bytes, or None. The name is a plain file name (checked by the caller)."""
+        filepath = os.path.join(self.upload_dir, os.path.basename(filename))
+        try:
+            with open(filepath, "rb") as f:
+                return f.read()
+        except OSError:
+            return None
+
 
 class R2Storage:
-    """Cloudflare R2 storage for production."""
+    """Cloudflare R2 storage for production.
+
+    The bucket must be PRIVATE: photos are never linked directly. The app stores the path
+    /uploads/<name> and serves each photo itself after checking who is asking."""
 
     def __init__(
         self,
@@ -57,10 +67,8 @@ class R2Storage:
         access_key_id: str,
         secret_access_key: str,
         bucket_name: str,
-        public_url: Optional[str] = None,
     ):
         self.bucket_name = bucket_name
-        self.public_url = public_url or f"https://{bucket_name}.{account_id}.r2.cloudflarestorage.com"
 
         self.client = boto3.client(
             "s3",
@@ -72,14 +80,14 @@ class R2Storage:
         )
 
     async def upload(self, content: bytes, filename: str, content_type: str = "image/jpeg") -> str:
-        """Upload file to R2 and return public URL."""
+        """Upload file to R2 and return the app path that serves it."""
         self.client.put_object(
             Bucket=self.bucket_name,
             Key=filename,
             Body=content,
             ContentType=content_type,
         )
-        return f"{self.public_url}/{filename}"
+        return f"/uploads/{filename}"
 
     async def delete(self, filename: str) -> bool:
         """Delete a file from R2."""
@@ -90,8 +98,14 @@ class R2Storage:
             return False
 
     def get_url(self, filename: str) -> str:
-        """Get the public URL for a file."""
-        return f"{self.public_url}/{filename}"
+        return f"/uploads/{filename}"
+
+    async def read(self, filename: str):
+        try:
+            obj = self.client.get_object(Bucket=self.bucket_name, Key=filename)
+            return obj["Body"].read()
+        except Exception:
+            return None
 
 
 def get_storage():
@@ -100,7 +114,6 @@ def get_storage():
     r2_access_key = os.getenv("R2_ACCESS_KEY_ID")
     r2_secret_key = os.getenv("R2_SECRET_ACCESS_KEY")
     r2_bucket = os.getenv("R2_BUCKET_NAME")
-    r2_public_url = os.getenv("R2_PUBLIC_URL")
 
     if all([r2_account_id, r2_access_key, r2_secret_key, r2_bucket]):
         print("Using Cloudflare R2 storage")
@@ -109,7 +122,6 @@ def get_storage():
             access_key_id=r2_access_key,
             secret_access_key=r2_secret_key,
             bucket_name=r2_bucket,
-            public_url=r2_public_url,
         )
     else:
         from .config import UPLOAD_DIR

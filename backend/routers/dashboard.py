@@ -10,7 +10,7 @@ from ..database import get_db
 from ..models import (
     StoreVisit, VisitSKUAction, VisitPhoto, Store, SKU, User, StoreSKUApproval,
 )
-from ..auth import get_current_user, require_admin
+from ..auth import get_current_user, require_admin, require_manager
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 
@@ -38,7 +38,7 @@ def dashboard_summary(
     sku_id: int = None,
     merchandiser_id: int = None,
     db: Session = Depends(get_db),
-    _=Depends(get_current_user),
+    _=Depends(require_manager),
 ):
     # Total visits
     visit_q = db.query(func.count(StoreVisit.id))
@@ -94,7 +94,7 @@ def dashboard_by_store(
     date_to: str = None,
     region: str = None,
     db: Session = Depends(get_db),
-    _=Depends(get_current_user),
+    _=Depends(require_manager),
 ):
     q = db.query(
         Store.id,
@@ -138,7 +138,7 @@ def dashboard_incidents(
     region: str = None,
     store_id: int = None,
     db: Session = Depends(get_db),
-    _=Depends(get_current_user),
+    _=Depends(require_manager),
 ):
     """Unresolved shelf issues — SKUs that need order or are out of stock."""
     cutoff = datetime.utcnow() - timedelta(days=days_threshold)

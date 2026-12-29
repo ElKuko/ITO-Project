@@ -26,12 +26,12 @@ This guide walks you through deploying the app to Railway (hosting) and Cloudfla
 3. Name it: `ito-uploads`
 4. Click **Create bucket**
 
-### Step 1.3: Make Bucket Public (for image viewing)
+### Step 1.3: Keep the Bucket PRIVATE
+Do **not** turn on public access. Photos (store shelves, WhatsApp screenshots with seller
+phone numbers) are served by the app itself, only to logged-in users allowed to see that visit.
 1. Click on your `ito-uploads` bucket
 2. Go to **Settings** tab
-3. Under **Public access**, click **Allow Access**
-4. Copy the **Public bucket URL** (looks like: `https://pub-xxxxx.r2.dev`)
-5. Save this URL - you'll need it later as `R2_PUBLIC_URL`
+3. Check that **Public access** is **Not allowed** (no r2.dev URL, no custom domain)
 
 ### Step 1.4: Create API Token
 1. Go to **R2** > **Overview**
@@ -77,18 +77,26 @@ This guide walks you through deploying the app to Railway (hosting) and Cloudfla
 3. Click **+ New Variable** and add each:
 
 ```
+APP_ENV=production
 SECRET_KEY=<generate-a-random-string-here>
+ADMIN_USERNAME=<the first admin's user name>
+ADMIN_PASSWORD=<at least 12 characters; only used when the database is empty>
 R2_ACCOUNT_ID=<from step 1.5>
 R2_ACCESS_KEY_ID=<from step 1.4>
 R2_SECRET_ACCESS_KEY=<from step 1.4>
 R2_BUCKET_NAME=ito-uploads
-R2_PUBLIC_URL=<from step 1.3>
 ```
 
-**To generate SECRET_KEY**, run this in terminal:
+**To generate SECRET_KEY**, run this in terminal (the app refuses to start in production
+without one of at least 32 characters):
 ```bash
-python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
+
+In production the demo accounts (admin/admin123, merch1, merch2) are never created. Accounts
+the admin creates get a temporary password that the person must change at first login, and
+anyone who logs in with a password the app shipped with (admin123, merch123, temp123) must
+change it before continuing.
 
 ### Step 2.5: Deploy
 1. Railway auto-deploys when you add variables
@@ -135,12 +143,15 @@ The app will now appear on the home screen and work like a native app!
 | Variable | Description | Required |
 |----------|-------------|----------|
 | `DATABASE_URL` | PostgreSQL connection string | Auto-set by Railway |
-| `SECRET_KEY` | JWT signing key (random string) | Yes |
+| `APP_ENV` | `production` turns on the strict checks (also implied by a Postgres database) | Yes |
+| `SECRET_KEY` | Login signing key: random, at least 32 characters | Yes |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | First admin, created only when the database is empty | First deploy |
 | `R2_ACCOUNT_ID` | Cloudflare account ID | Yes |
 | `R2_ACCESS_KEY_ID` | R2 API access key | Yes |
 | `R2_SECRET_ACCESS_KEY` | R2 API secret key | Yes |
-| `R2_BUCKET_NAME` | R2 bucket name | Yes |
-| `R2_PUBLIC_URL` | Public URL for the R2 bucket | Yes |
+| `R2_BUCKET_NAME` | R2 bucket name (private) | Yes |
+| `MAX_UPLOAD_MB` | Largest photo accepted (default 15) | No |
+| `ALLOWED_ORIGINS` | Other websites allowed to call the API (default: none) | No |
 
 ---
 
@@ -162,9 +173,8 @@ The app will now appear on the home screen and work like a native app!
 - Make sure `DATABASE_URL` exists (from PostgreSQL service)
 
 ### Images not loading
-- Verify R2 bucket is set to public access
-- Check that `R2_PUBLIC_URL` is correct
-- Verify API token has read/write permissions
+- Photos only load for a logged-in user: log out and in again if a phone shows broken photos
+- Verify the R2 API token has read/write permissions on the bucket
 
 ### Database errors
 - Railway provides `DATABASE_URL` automatically when you add PostgreSQL

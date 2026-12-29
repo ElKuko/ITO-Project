@@ -57,6 +57,7 @@ def create_user(req: UserCreate, db: Session = Depends(get_db), _=Depends(requir
         full_name=req.full_name,
         role=req.role,
         region=req.region,
+        must_change_password=True,  # temporary password from the admin
     )
     db.add(user)
     db.commit()
@@ -84,6 +85,7 @@ def update_user(user_id: int, req: UserUpdate, db: Session = Depends(get_db), _=
         user.region = req.region
     if req.password is not None:
         user.password_hash = hash_password(req.password)
+        user.must_change_password = True  # an admin reset: the user picks their own next login
     if req.is_active is not None:
         user.is_active = req.is_active
 

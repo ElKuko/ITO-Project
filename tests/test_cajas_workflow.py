@@ -277,7 +277,11 @@ def test_approvals_carry_forward_from_earlier_quarter():
     assert sorted(s["id"] for s in report["skus"]) == sorted(produce)
 
     # Saving a new list for the current quarter replaces the carried-forward one
+    # (only the office edits approvals)
     r = client.put("/api/approvals/bulk", headers=merch,
+                   json={"store_id": store_id, "quarter": current_quarter(), "sku_ids": produce[:1]})
+    assert r.status_code == 403
+    r = client.put("/api/approvals/bulk", headers=login("admin", "admin123"),
                    json={"store_id": store_id, "quarter": current_quarter(), "sku_ids": produce[:1]})
     assert r.status_code == 200
     report = client.get(f"/api/visits/{visit}/sku-report?segment=produce", headers=merch).json()
@@ -652,6 +656,11 @@ def test_ruta_centro_norte_and_alternating_tuesdays(monkeypatch):
     names = {s.store.name for s in db.query(RouteStop).filter_by(route_id=route.id)}
     assert {"Costco - Hato Tejas", "Unión Vega Baja Cash & Carry - Vega Baja", "Hatillo Kash & Karry - Camuy"} <= names
     merch = login("mrivera", "temp123")
+    # Michael's account starts with a temporary password: he must choose his own first
+    assert client.get("/api/routes/my-route/today", headers=merch).json()["detail"] == "password_change_required"
+    r = client.post("/api/auth/change-password", headers=merch,
+                    json={"current_password": "temp123", "new_password": "ruta-centro-2027"})
+    assert r.status_code == 200, r.text
     admin = login("admin", "admin123")
 
     def today_route(day):
@@ -885,3 +894,146 @@ def test_no_seller_messages_for_walmart_sams_costco():
     visit, out = _complete_visit(merch, econo, {"produce": {produce[0]: (1, 3)}})
     assert out["communication_status"] == "pending"
     send_all_messages(visit, merch)
+
+
+# ── Security ──────────────────────────────────────────────────────────────────
+
+def test_passwords_are_salted_and_old_hashes_upgrade_at_login():
+    import hashlib
+    from backend.auth import hash_password, verify_password
+    from backend.models import User
+    a, b = hash_password("una-clave-larga"), hash_password("una-clave-larga")
+    assert a.startswith("scrypt$") and a != b  # salted: same password, different hash
+    assert verify_password("una-clave-larga", a) and not verify_password("otra", a)
+    db = SessionLocal()
+    db.add(User(username="legacy", full_name="Legacy", role="merchandiser",
+                password_hash=hashlib.sha256(b"vieja-clave-1").hexdigest()))
+    db.commit()
+    login("legacy", "vieja-clave-1")  # an account from before the change still logs in…
+    db.expire_all()
+    assert db.query(User).filter_by(username="legacy").one().password_hash.startswith("scrypt$")  # …and is upgraded
+    db.close()
+    login("legacy", "vieja-clave-1")
+
+
+def test_secret_key_is_required_in_production(monkeypatch):
+    import pytest
+    from backend import config
+    monkeypatch.setattr(config, "IS_PRODUCTION", True)
+    for value in ("", "dev-secret-change-in-production", "short"):
+        monkeypatch.setenv("SECRET_KEY", value)
+        with pytest.raises(RuntimeError):
+            config._load_secret_key()
+    monkeypatch.setenv("SECRET_KEY", "x" * 40)
+    assert config._load_secret_key() == "x" * 40
+    # A development machine gets a random key, never the old known default
+    assert config.SECRET_KEY != "dev-secret-change-in-production" and len(config.SECRET_KEY) >= 32
+
+
+def test_temporary_and_default_passwords_must_be_changed(monkeypatch):
+    from backend.routers import auth as auth_router
+    admin = login("admin", "admin123")
+    r = client.post("/api/users/", headers=admin, json={"username": "nuevo", "password": "temporal1",
+                                                       "full_name": "Nuevo", "role": "merchandiser"})
+    assert r.status_code == 200, r.text
+    r = client.post("/api/auth/login", json={"username": "nuevo", "password": "temporal1"})
+    assert r.json()["must_change_password"] is True
+    h = {"Authorization": "Bearer " + r.json()["access_token"]}
+    assert client.get("/api/stores/", headers=h).status_code == 403  # nothing else until it's changed
+    for bad in ("corta", "temporal1", "nuevo"):
+        assert client.post("/api/auth/change-password", headers=h,
+                           json={"current_password": "temporal1", "new_password": bad}).status_code == 400
+    assert client.post("/api/auth/change-password", headers=h,
+                       json={"current_password": "mal", "new_password": "una-buena-clave"}).status_code == 400
+    assert client.post("/api/auth/change-password", headers=h,
+                       json={"current_password": "temporal1", "new_password": "una-buena-clave"}).status_code == 200
+    assert client.get("/api/stores/", headers=h).status_code == 200
+    assert login("nuevo", "una-buena-clave")
+    # In production, logging in with a password the app shipped with forces a change
+    monkeypatch.setattr(auth_router, "IS_PRODUCTION", True)
+    r = client.post("/api/auth/login", json={"username": "merch2", "password": "merch123"})
+    assert r.json()["must_change_password"] is True
+
+
+def test_photos_are_private_and_uploads_must_be_images():
+    from fastapi.testclient import TestClient
+    from backend.models import StoreVisit
+    merch = login("merch1", "merch123")
+    db = SessionLocal()
+    visited = {v.store_id for v in db.query(StoreVisit.store_id)}
+    store_id = next(s.id for s in db.query(Store).order_by(Store.id) if s.id not in visited)
+    db.close()
+    visit = client.post("/api/visits/start", json={"store_id": store_id}, headers=merch).json()["visit_id"]
+
+    # Anything that isn't really an image is refused, whatever its name or declared type
+    html = b"<html><script>alert(document.cookie)</script></html>"
+    r = client.post(f"/api/visits/{visit}/photos", headers=merch, files={"file": ("p.jpg", html, "image/jpeg")},
+                    data={"photo_type": "arrival_proof"})
+    assert r.status_code == 400 and "no es una foto" in r.json()["detail"]
+    r = client.post(f"/api/visits/{visit}/photos", headers=merch, files={"file": ("x.html", PNG, "text/html")},
+                    data={"photo_type": "arrival_proof"})
+    assert r.status_code == 200
+    url = r.json()["file_path"]
+    assert url.startswith("/uploads/") and url.endswith(".png")  # extension from the content
+
+    anon = TestClient(app)
+    assert anon.get(url).status_code == 401  # no login, no photo
+    owner = TestClient(app)
+    owner.post("/api/auth/login", json={"username": "merch1", "password": "merch123"})
+    got = owner.get(url)
+    assert got.status_code == 200 and got.content == PNG and got.headers["content-type"] == "image/png"
+    assert got.headers["x-content-type-options"] == "nosniff"
+    from backend.auth import hash_password
+    from backend.models import User
+    db = SessionLocal()
+    db.add(User(username="intruso", full_name="Sin Ruta", role="merchandiser", password_hash=hash_password("clave-intruso")))
+    db.commit()
+    db.close()
+    other = TestClient(app)
+    other.post("/api/auth/login", json={"username": "intruso", "password": "clave-intruso"})
+    assert other.get(url).status_code == 404  # a merchandiser of another route
+    office = TestClient(app)
+    office.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
+    assert office.get(url).status_code == 200
+    assert office.get("/uploads/..%2Fbackend%2F.secret_key").status_code == 404
+
+    # Annotations: only people who can see the visit
+    m2 = login("intruso", "clave-intruso")
+    photo_id = client.get(f"/api/visits/{visit}", headers=merch).json()["photos"][0]["id"]
+    r = client.post("/api/annotations/", headers=m2, json={"photo_id": photo_id, "visit_id": visit,
+                                                         "photo_type": "arrival_proof", "annotation_data": "{}"})
+    assert r.status_code == 404
+    admin = login("admin", "admin123")
+    r = client.post("/api/annotations/", headers=admin, json={"photo_id": photo_id, "visit_id": visit,
+                                                            "photo_type": "arrival_proof", "annotation_data": "{}"})
+    assert r.status_code == 200, r.text
+    ann = r.json()["id"]
+    assert client.get(f"/api/annotations/{ann}", headers=m2).status_code == 404
+    bad = client.post(f"/api/annotations/{ann}/preview", headers=admin,
+                      json={"image_data": "data:image/png;base64," + __import__("base64").b64encode(html).decode()})
+    assert bad.status_code == 400
+    ok = client.post(f"/api/annotations/{ann}/preview", headers=admin,
+                     json={"image_data": "data:image/png;base64," + __import__("base64").b64encode(PNG).decode()})
+    assert ok.status_code == 200 and owner.get(ok.json()["preview_path"]).status_code == 200
+
+
+def test_office_only_endpoints():
+    merch, admin = login("merch1", "merch123"), login("admin", "admin123")
+    db = SessionLocal()
+    store_id = db.query(Store.id).first()[0]
+    sku_id = db.query(SKU.id).first()[0]
+    db.close()
+    for method, path, body in (
+        ("post", "/api/approvals/", {"store_id": store_id, "sku_id": sku_id, "quarter": "2099-Q4"}),
+        ("put", "/api/approvals/bulk", {"store_id": store_id, "quarter": "2099-Q4", "sku_ids": []}),
+        ("delete", "/api/approvals/1", None),
+        ("get", "/api/approvals/audit", None),
+        ("get", "/api/dashboard/summary", None),
+        ("get", "/api/dashboard/by-store", None),
+        ("get", "/api/dashboard/incidents", None),
+    ):
+        kw = {"json": body} if body is not None else {}
+        assert getattr(client, method)(path, headers=merch, **kw).status_code == 403, path
+        assert getattr(client, method)(path, headers=admin, **kw).status_code in (200, 404), path
+    # Merchandisers still read the list their visits use
+    assert client.get(f"/api/approvals/?store_id={store_id}&effective=true", headers=merch).status_code == 200

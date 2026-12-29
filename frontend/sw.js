@@ -39,8 +39,8 @@ self.addEventListener('fetch', (event) => {
   // Skip non-GET requests
   if (request.method !== 'GET') return;
 
-  // Skip API calls - always go to network
-  if (url.pathname.startsWith('/api/')) return;
+  // Skip API calls and photos (private, need the login cookie) - always go to network
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/uploads/')) return;
 
   // Skip WebSocket connections
   if (url.protocol === 'ws:' || url.protocol === 'wss:') return;

@@ -12,6 +12,8 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+
+from ..files import read_image
 from sqlalchemy.orm import Session
 
 from ..auth import get_current_user
@@ -222,9 +224,9 @@ def mark_opened(visit_id: int, message_id: int, req: OpenedIn,
 
 
 async def _store_screenshot(db: Session, visit: StoreVisit, file: UploadFile, photo_type: str) -> VisitPhoto:
-    ext = os.path.splitext(file.filename or "captura.jpg")[1] or ".jpg"
+    contents, ext, content_type = await read_image(file)
     filename = f"{visit.id}_{photo_type}_{uuid.uuid4().hex}{ext}"
-    url = await storage.upload(await file.read(), filename, file.content_type or "image/jpeg")
+    url = await storage.upload(contents, filename, content_type)
     photo = VisitPhoto(visit_id=visit.id, photo_type=photo_type, file_path=url, captured_at=datetime.utcnow())
     db.add(photo)
     db.flush()

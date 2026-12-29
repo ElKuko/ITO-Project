@@ -20,6 +20,9 @@ class User(Base):
     role = Column(String(20), nullable=False, default="merchandiser")  # merchandiser | supervisor | admin
     region = Column(String(100), nullable=True)
     is_active = Column(Boolean, default=True)
+    # Set when an admin gives the user a temporary password: they must choose their own
+    # before using the app.
+    must_change_password = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
 
     visits = relationship("StoreVisit", back_populates="user")

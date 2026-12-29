@@ -16,6 +16,8 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+
+from ..files import read_image
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 
@@ -187,11 +189,8 @@ async def upload_photo(
     if photo_segment and photo_segment not in SEGMENTS:
         raise HTTPException(status_code=400, detail=f"Invalid segment. Must be one of: {SEGMENTS}")
 
-    ext = os.path.splitext(file.filename or "photo.jpg")[1] or ".jpg"
+    contents, ext, content_type = await read_image(file)
     filename = f"{visit_id}_{photo_type}_{uuid.uuid4().hex}{ext}"
-    content_type = file.content_type or "image/jpeg"
-
-    contents = await file.read()
     file_url = await storage.upload(contents, filename, content_type)
 
     # Parse captured_at if provided
@@ -208,7 +207,7 @@ async def upload_photo(
     cv_processed = False
     if should_run_cv and photo_type in ("gondola_before", "gondola_after", "shelf_before", "shelf_after", "shelf"):
         # CV analysis requires local file access - skip for cloud storage
-        if file_url.startswith("/uploads/"):
+        if hasattr(storage, "upload_dir"):
             try:
                 from ..config import UPLOAD_DIR
                 local_path = os.path.join(UPLOAD_DIR, filename)
@@ -811,9 +810,9 @@ def _parse_float(raw):
 
 
 async def _store_pair_photo(db, visit, segment, group_id, photo_type, file, lat, lng, acc, file_modified_at):
-    ext = os.path.splitext(file.filename or "photo.jpg")[1] or ".jpg"
+    contents, ext, content_type = await read_image(file)
     filename = f"{visit.id}_{photo_type}_{uuid.uuid4().hex}{ext}"
-    file_url = await storage.upload(await file.read(), filename, file.content_type or "image/jpeg")
+    file_url = await storage.upload(contents, filename, content_type)
     modified = None
     if file_modified_at:
         try:
@@ -1280,7 +1279,7 @@ def reprocess_photo(
         raise HTTPException(status_code=404, detail="Photo not found")
 
     # CV analysis requires local file access
-    if not photo.file_path.startswith("/uploads/"):
+    if not hasattr(storage, "upload_dir"):
         raise HTTPException(
             status_code=400,
             detail="CV reprocessing not available for cloud-stored images"

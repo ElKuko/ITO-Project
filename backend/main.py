@@ -10,6 +10,7 @@ from sqlalchemy import inspect, text
 
 from .database import engine, Base, SessionLocal
 from .models import SKU, User, Store
+from . import files
 from .routers import auth, stores, skus, approvals, visits, dashboard, users, routes, notifications, chat, annotations, reports, work_items, sellers, route_map, store_notes
 
 # Create all tables
@@ -87,13 +88,29 @@ def seed_if_empty():
     try:
         user_count = db.query(User).count()
         if user_count == 0:
-            print("Database empty — seeding users, stores, and SKUs...")
-            # First seed users, stores, demo SKUs
-            from backend.seed import seed
-            seed()
+            from .config import IS_PRODUCTION, ADMIN_USERNAME, ADMIN_PASSWORD
+            if IS_PRODUCTION:
+                # Never create the demo accounts (known passwords) on the internet.
+                if not (ADMIN_USERNAME and ADMIN_PASSWORD):
+                    print("Database empty: set ADMIN_USERNAME and ADMIN_PASSWORD to create the first admin.")
+                    return
+                from .auth import MIN_PASSWORD_LENGTH, KNOWN_DEFAULT_PASSWORDS, hash_password
+                if len(ADMIN_PASSWORD) < 12 or ADMIN_PASSWORD in KNOWN_DEFAULT_PASSWORDS:
+                    raise RuntimeError("ADMIN_PASSWORD must be at least 12 characters.")
+                print(f"Database empty — creating admin '{ADMIN_USERNAME}' and the catalog...")
+                db.add(User(username=ADMIN_USERNAME, password_hash=hash_password(ADMIN_PASSWORD),
+                            full_name="Administrador", role="admin"))
+                db.commit()
+            else:
+                print("Database empty — seeding demo users, stores, and SKUs...")
+                # First seed users, stores, demo SKUs
+                from backend.seed import seed
+                seed()
             # Then seed the real Ito product SKUs
             from scripts.seed_all_skus import seed_all
             seed_all()
+    except RuntimeError:
+        raise
     except Exception as e:
         print(f"Auto-seed check failed: {e}")
     finally:
@@ -176,19 +193,42 @@ def apply_data_updates():
 
 apply_data_updates()
 
+from .config import IS_PRODUCTION
+
 app = FastAPI(
     title="Ito Merchandising API",
     description="Shelf audit and store visit management for Ito merchandisers in Puerto Rico",
     version="0.1.0",
+    # The API manual is a map of every endpoint: only on development machines.
+    docs_url=None if IS_PRODUCTION else "/docs",
+    redoc_url=None if IS_PRODUCTION else "/redoc",
+    openapi_url=None if IS_PRODUCTION else "/openapi.json",
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# The app's pages are served by this same server, so no other website needs to call the API.
+# ALLOWED_ORIGINS (comma-separated) opens it to specific sites if that's ever needed.
+_allowed_origins = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
+if _allowed_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_allowed_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+    if proto.split(",")[0].strip() == "https":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    return response
+
 
 @app.middleware("http")
 async def revalidate_app_files(request: Request, call_next):
@@ -219,24 +259,24 @@ app.include_router(sellers.visit_router)
 app.include_router(sellers.followup_router)
 app.include_router(route_map.router)
 app.include_router(store_notes.router)
+app.include_router(files.router)
 
 @app.get("/api/health")
 def health_check():
     return {"status": "ok", "app": "ito-merchandising", "version": "0.1.0"}
 
-@app.get("/api/my-ip")
-def get_client_ip(request: Request):
-    """Returns the client's IP address (useful for finding your phone's local IP)."""
-    client_ip = request.client.host if request.client else "unknown"
-    return {"ip": client_ip}
+if not IS_PRODUCTION:
+    @app.get("/api/my-ip")
+    def get_client_ip(request: Request):
+        """Returns the client's IP address (useful for finding your phone's local IP)."""
+        client_ip = request.client.host if request.client else "unknown"
+        return {"ip": client_ip}
 
 
 # ── Static file serving (must be AFTER all API routes) ───────────────────
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-uploads_dir = os.path.join(BASE_DIR, "uploads")
-os.makedirs(uploads_dir, exist_ok=True)
-app.mount("/uploads", StaticFiles(directory=uploads_dir), name="uploads")
+# Photos are served by files.router (/uploads/<name>), only to users allowed to see them.
 
 frontend_dir = os.path.join(BASE_DIR, "frontend")
 if os.path.isdir(frontend_dir):

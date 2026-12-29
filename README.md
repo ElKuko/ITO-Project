@@ -21,7 +21,10 @@ uvicorn backend.main:app --reload --port 8000
 
 Open **http://localhost:8000** in a browser.
 
-### Demo Accounts
+### Demo Accounts (development only)
+
+These are created only on a development machine with an empty database. In production
+(`APP_ENV=production`) they are never created; see DEPLOYMENT.md.
 
 | Username | Password  | Role         |
 |----------|-----------|--------------|

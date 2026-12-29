@@ -19,6 +19,12 @@ class TokenResponse(BaseModel):
     user_id: int
     role: str
     full_name: str
+    must_change_password: bool = False
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str
 
 
 class UserOut(BaseModel):
@@ -28,6 +34,7 @@ class UserOut(BaseModel):
     role: str
     region: Optional[str] = None
     is_active: bool
+    must_change_password: Optional[bool] = False
 
     class Config:
         from_attributes = True

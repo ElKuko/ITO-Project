@@ -34,3 +34,6 @@ Thumbs.db
 # Env
 .env
 .env.local
+
+# Local login signing key (created automatically)
+backend/.secret_key

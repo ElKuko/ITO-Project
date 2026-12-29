@@ -86,7 +86,8 @@ def sync_ruta_centro_norte(db=None, verbose=True) -> dict:
         or db.query(User).filter(User.full_name.like("Michael Rivera%")).first()
     if not user:
         user = User(username=MERCHANDISER["username"], password_hash=hash_password("temp123"),
-                    full_name=MERCHANDISER["full_name"], role="merchandiser", region="Norte")
+                    full_name=MERCHANDISER["full_name"], role="merchandiser", region="Norte",
+                    must_change_password=True)
         db.add(user)
         db.flush()
         say(f"  Mercaderista creado: {user.full_name} (usuario {user.username})")

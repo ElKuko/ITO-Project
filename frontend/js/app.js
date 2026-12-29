@@ -3,12 +3,19 @@
  * 4-Step Visit Workflow (v2).
  */
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
   if (!isLoggedIn()) {
     showLogin();
-  } else {
-    showApp();
+    return;
   }
+  // Photos need the login cookie (browsers that logged in before it existed get it here),
+  // and an account with a temporary password must choose its own first.
+  let mustChange = false;
+  try {
+    mustChange = (await apiPost('/auth/session', {})).must_change_password;
+  } catch (err) { /* offline or server down: carry on with what we have */ }
+  if (mustChange) showPasswordChange(true);
+  else showApp();
 });
 
 // ── Toast notification ──────────────────────────────────────────────────
@@ -36,7 +43,8 @@ async function handleLogin(e) {
   try {
     const data = await apiPost('/auth/login', { username, password });
     setAuth(data);
-    showApp();
+    if (data.must_change_password) showPasswordChange(true, password);
+    else showApp();
   } catch (err) {
     toast(err.message);
   } finally {
@@ -46,8 +54,61 @@ async function handleLogin(e) {
 }
 
 function handleLogout() {
+  apiPost('/auth/logout', {}).catch(() => {});
   clearAuth();
+  document.getElementById('pwchange-card').style.display = 'none';
+  document.querySelector('#login-page form.login-card').style.display = '';
   showLogin();
+}
+
+// ── Password change (required after a temporary password, or by tapping your name) ──
+let passwordChangeRequired = false;
+
+function showPasswordChange(required, currentPassword = '') {
+  passwordChangeRequired = required;
+  document.getElementById('app').style.display = 'none';
+  document.getElementById('login-page').style.display = 'flex';
+  document.querySelector('#login-page form.login-card').style.display = 'none';
+  const card = document.getElementById('pwchange-card');
+  card.reset();
+  card.style.display = '';
+  document.getElementById('pwchange-intro').textContent = required
+    ? 'Por seguridad, cambie la contraseña temporal antes de continuar.'
+    : 'Cambie su contraseña.';
+  document.getElementById('pwchange-cancel').textContent = required ? 'Salir' : 'Cancelar';
+  document.getElementById('pw-current').value = currentPassword;
+  document.getElementById(currentPassword ? 'pw-new' : 'pw-current').focus();
+}
+
+function cancelPasswordChange() {
+  if (passwordChangeRequired) { handleLogout(); return; }
+  document.getElementById('pwchange-card').style.display = 'none';
+  document.querySelector('#login-page form.login-card').style.display = '';
+  showApp();
+}
+
+async function handlePasswordChange(e) {
+  e.preventDefault();
+  const current = document.getElementById('pw-current').value;
+  const next = document.getElementById('pw-new').value;
+  if (next !== document.getElementById('pw-confirm').value) {
+    toast('Las contraseñas nuevas no coinciden');
+    return;
+  }
+  const btn = e.target.querySelector('button[type="submit"]');
+  btn.disabled = true;
+  try {
+    await apiPost('/auth/change-password', { current_password: current, new_password: next });
+    toast('Contraseña actualizada');
+    passwordChangeRequired = false;
+    document.getElementById('pwchange-card').style.display = 'none';
+    document.querySelector('#login-page form.login-card').style.display = '';
+    showApp();
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 // ── App shell ───────────────────────────────────────────────────────────

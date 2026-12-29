@@ -1,7 +1,7 @@
 """Store-SKU approval management endpoints.
 
-Workflow A: Merchandisers can maintain the approved SKU list for each store.
-Changes are tracked in the audit log.
+Only the office (admins and supervisors) can change which SKUs a store carries;
+merchandisers can read the list their visits use. Changes are tracked in the audit log.
 """
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 from ..database import get_db
 from ..models import StoreSKUApproval, ApprovalAuditLog, Store, SKU, User
 from ..schemas import ApprovalCreate, ApprovalOut, ApprovalBulkUpdate, ApprovalAuditOut
-from ..auth import get_current_user, require_admin
+from ..auth import get_current_user, require_admin, require_manager
 
 router = APIRouter(prefix="/api/approvals", tags=["approvals"])
 
@@ -47,7 +47,7 @@ def list_approvals(
 def create_approval(
     req: ApprovalCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_manager),
 ):
     """Add a single SKU approval for a store. Logs the change."""
     if not db.query(Store).filter(Store.id == req.store_id).first():
@@ -92,7 +92,7 @@ def create_approval(
 def delete_approval(
     approval_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_manager),
 ):
     """Remove a single SKU approval. Logs the change."""
     approval = db.query(StoreSKUApproval).filter(StoreSKUApproval.id == approval_id).first()
@@ -117,7 +117,7 @@ def delete_approval(
 def bulk_update_approvals(
     req: ApprovalBulkUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_manager),
 ):
     """
     Replace all approved SKUs for a store/quarter with the provided list.
@@ -189,7 +189,7 @@ def list_audit_log(
     quarter: str = None,
     limit: int = 100,
     db: Session = Depends(get_db),
-    _=Depends(get_current_user),
+    _=Depends(require_manager),
 ):
     """Get the audit log of approval changes."""
     q = db.query(ApprovalAuditLog).options(
