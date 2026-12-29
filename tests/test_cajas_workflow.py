@@ -808,6 +808,7 @@ def test_inventario_is_optional():
     assert (by_sku[a]["inventario_ultimo"], by_sku[b]["inventario_ultimo"]) == (5, None)
     history = client.get(f"{base}/history", headers=admin).json()
     assert [e["new_value"] for e in history if e["field"] == "inventario" and e["sku_id"] == a] == [7, 5]
+    send_all_messages(visit, merch)  # so merch1 can start the next visit
 
 
 def test_catalogo_from_productos_por_tienda():
@@ -857,3 +858,30 @@ def test_import_understands_productos_por_tienda_sheet():
     out = r.json()
     assert (out["new_approvals"], out["already_approved"]) == (1, 1)  # P03 is new; P01 already; P05 "No trabajan"
     assert out["unmatched_skus"] == [] and out["unmatched_stores"] == []
+
+
+def test_no_seller_messages_for_walmart_sams_costco():
+    """Walmart / Sam's / Costco visits finish on submission: no seller messages, boxes still reported."""
+    merch, admin = login("merch1", "merch123"), login("admin", "admin123")
+    db = SessionLocal()
+    from backend.models import SellerMessage, StoreVisit
+    visited = {v.store_id for v in db.query(StoreVisit.store_id)}
+    walmart = next(s.id for s in db.query(Store).filter(Store.chain == "Walmart") if s.id not in visited)
+    econo = next(s.id for s in db.query(Store).filter(Store.chain == "Econo") if s.id not in visited)
+    produce = [s.id for s in db.query(SKU).filter_by(section="produce", is_active=True).limit(2)]
+    db.close()
+
+    visit, out = _complete_visit(merch, walmart, {"produce": {produce[0]: (1, 3), produce[1]: (0, 2)}})
+    assert out["communication_status"] == "no_aplica"
+    comm = client.get(f"/api/visits/{visit}/communication", headers=merch).json()
+    assert (comm["status"], comm["messages"], comm["required"]) == ("no_aplica", [], 0)
+    db = SessionLocal()
+    assert db.query(SellerMessage).filter_by(visit_id=visit).count() == 0
+    db.close()
+    rep = client.get(f"/api/reports/cajas?group_by=store&store_id={walmart}", headers=admin).json()
+    assert rep["rows"][0]["cajas_faltaron"] == 5 and rep["rows"][0]["visits_pending_reply"] == 0
+
+    # Other chains keep the messaging step (and the merchandiser can start it right away)
+    visit, out = _complete_visit(merch, econo, {"produce": {produce[0]: (1, 3)}})
+    assert out["communication_status"] == "pending"
+    send_all_messages(visit, merch)

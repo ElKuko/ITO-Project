@@ -1563,6 +1563,7 @@ async function loadVisitCajasDetail(v) {
 
 const COMM_STATUS_LABELS = {
   none: 'Finalizada (nada que ordenar)', done: 'Finalizada', pending: 'Comunicación pendiente',
+  no_aplica: "Finalizada (Walmart, Sam's y Costco no llevan mensajes)",
 };
 
 // Visit detail: the seller messages exactly as generated, their evidence, and unassigned SKUs.
@@ -1590,7 +1591,7 @@ async function loadVisitCommDetail(visitId) {
       </div>`).join('');
     el.innerHTML = `<div class="cajas-section">
       <div class="cajas-section-head"><strong>Comunicación a distribuidores</strong><span>${COMM_STATUS_LABELS[d.status] || '—'}</span></div>
-      ${rows || '<p class="meta">No hubo cajas para ordenar.</p>'}
+      ${rows || `<p class="meta">${d.status === 'no_aplica' ? "Walmart, Sam's y Costco no llevan mensajes a vendedores." : 'No hubo cajas para ordenar.'}</p>`}
     </div>`;
   } catch (err) {
     el.innerHTML = '';
@@ -6975,7 +6976,7 @@ function renderCommunication() {
   const el = document.getElementById('comm-screen');
   const sellers = d.messages.filter(m => m.seller_id !== null);
   const unassigned = d.messages.filter(m => m.seller_id === null);
-  const done = d.status === 'done' || d.status === 'none';
+  const done = d.status === 'done' || d.status === 'none' || d.status === 'no_aplica';
   const itemsHtml = m => `<ul class="comm-items">${m.items.map(i =>
     `<li><span>${escapeHtml(i.sku_code || '')} – ${escapeHtml(i.sku_name)}</span><b>${i.cajas}</b></li>`).join('')}</ul>`;
 

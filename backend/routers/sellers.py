@@ -84,9 +84,26 @@ def _message_text(visit: StoreVisit, merchandiser: str, items: list[dict], total
     )
 
 
+# Chains whose stores have no seller-messaging step: their visits finish on submission
+# (cajas para ordenar are still recorded and reported). Status "no_aplica".
+NO_MESSAGE_CHAINS = ("walmart", "sam's", "sams", "costco")
+
+
+def skips_seller_messages(store) -> bool:
+    if store is None:
+        return False
+    text = f"{store.chain or ''} {store.name or ''}".lower().replace("’", "'")
+    return any(chain in text for chain in NO_MESSAGE_CHAINS)
+
+
 def generate_seller_messages(db: Session, visit: StoreVisit) -> str:
     """Create the visit's seller messages (once) and set its communication status."""
     if db.query(SellerMessage).filter(SellerMessage.visit_id == visit.id).count():
+        return visit.communication_status
+    if skips_seller_messages(visit.store):
+        visit.communication_status = "no_aplica"
+        visit.finalized_at = visit.end_time or datetime.utcnow()
+        db.commit()
         return visit.communication_status
     actions = db.query(VisitSKUAction).filter(
         VisitSKUAction.visit_id == visit.id,
