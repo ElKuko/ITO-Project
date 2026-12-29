@@ -808,3 +808,52 @@ def test_inventario_is_optional():
     assert (by_sku[a]["inventario_ultimo"], by_sku[b]["inventario_ultimo"]) == (5, None)
     history = client.get(f"{base}/history", headers=admin).json()
     assert [e["new_value"] for e in history if e["field"] == "inventario" and e["sku_id"] == a] == [7, 5]
+
+
+def test_catalogo_from_productos_por_tienda():
+    """The sheet is the source of truth: 60 active products with codes, approvals = Trabajan + Orden solicitada."""
+    from scripts.sync_catalogo import sync_catalogo
+    db = SessionLocal()
+    report = sync_catalogo(db, verbose=False)
+    assert report["approvals"] == 1200 and report["stores_unmatched"] == []
+    active = db.query(SKU).filter(SKU.is_active == True).all()
+    assert len(active) == 60 and all(s.code for s in active)
+    assert {s.code for s in active} == {f"P{i:02d}" for i in range(1, 63)} - {"P31", "P32"}  # P31/P32 inactive
+    p01 = db.query(SKU).filter_by(code="P01").one()
+    assert (p01.name, p01.section, p01.barcode) == ("Peppers & Onions Fajita Mix 32 oz", "congelados", "850049006989")
+    assert db.query(SKU).filter_by(code="P51").one().section == "provisiones"
+    store = db.query(Store).filter_by(code="barceloneta-econo").one()
+    codes = {a.sku.code for a in db.query(StoreSKUApproval).filter_by(store_id=store.id)}
+    assert {"P01", "P02", "P04"} <= codes and "P03" not in codes  # P03 is "No trabajan" there
+    carmelita = db.query(Store).filter_by(code="vega-alta-famcoop-carmelita").first() or \
+        db.query(Store).filter(Store.name.like("%Carmelita%")).one()
+    assert carmelita.code and not db.query(StoreSKUApproval).filter_by(store_id=carmelita.id).count()
+    # Running it again changes nothing
+    again = sync_catalogo(db, verbose=False)
+    assert (again["approvals"], again["skus_created"]) == (1200, 0)
+    db.close()
+
+
+def test_import_understands_productos_por_tienda_sheet():
+    """Store ID + P-code columns; "No trabajan" is not an approval; metadata columns are ignored."""
+    import csv as _csv
+    import io as _io
+    admin = login("admin", "admin123")
+    db = SessionLocal()
+    store = db.query(Store).filter_by(code="barceloneta-econo").one()
+    p03 = db.query(SKU).filter_by(code="P03").one()
+    db.query(StoreSKUApproval).filter_by(store_id=store.id, sku_id=p03.id).delete()
+    db.commit()
+    db.close()
+    buf = _io.StringIO()
+    w = _csv.writer(buf)
+    w.writerow(["Store ID", "Merchandiser", "Día", "Pueblo", "Tienda", "Cadena", "Notas",
+                "P01 Peppers & Onions Fajita Mix 32 oz", "P03 Peppers & Onions Sofrito Mix 16 oz", "P05 Masa de Alcapurrias 2 lb"])
+    w.writerow(["barceloneta-econo", "Michael Rivera Román", "Lunes", "Barceloneta", "Econo", "Econo", "",
+                "Trabajan", "Orden solicitada", "No trabajan"])
+    r = client.post("/api/approvals/import?apply=false", headers=admin,
+                    files={"file": ("surtido.csv", buf.getvalue().encode(), "text/csv")})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert (out["new_approvals"], out["already_approved"]) == (1, 1)  # P03 is new; P01 already; P05 "No trabajan"
+    assert out["unmatched_skus"] == [] and out["unmatched_stores"] == []

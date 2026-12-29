@@ -54,6 +54,8 @@ class Store(Base):
     latitude = Column(Float, nullable=True)
     longitude = Column(Float, nullable=True)
     notes = Column(Text, nullable=True)  # Admin notes about the store
+    # Store ID from the "Productos por Tienda" sheet (e.g. "barceloneta-econo"), used to match files
+    code = Column(String(100), nullable=True, index=True)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
 
@@ -72,6 +74,8 @@ class SKU(Base):
     # Store section: produce | provisiones | congelados
     section = Column(String(50), nullable=True, index=True)
     barcode = Column(String(50), nullable=True, unique=True)  # UPC
+    # Product code from the "Productos por Tienda" sheet (P01…), the key used to match files
+    code = Column(String(20), nullable=True, index=True)
     # Distributor (BHI) identifiers, shown in seller messages
     bhi_vendor_id = Column(String(20), nullable=True)
     bhi_item_id = Column(String(20), nullable=True)

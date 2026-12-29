@@ -31,7 +31,15 @@ STORE_ID_HEADERS = {"store id", "id tienda", "tienda id"}
 UPC_HEADERS = {"upc", "codigo de barra", "codigo de barras", "barcode", "ean"}
 ITEM_HEADERS = {"bhi item", "bhi item id", "item", "item id", "item #", "item no", "codigo", "code", "sku", "sku id", "numero de item"}
 NAME_HEADERS = {"producto", "product", "descripcion", "description", "nombre producto", "nombre del producto", "articulo"}
-MARK_FALSE = {"", "0", "no", "n", "false", "-"}
+# "No trabajan" (Productos por Tienda sheet) = not approved; "Trabajan" / "Orden solicitada" = approved
+MARK_FALSE = {"", "0", "no", "n", "false", "-", "no trabajan", "no trabaja", "no se trabaja",
+              "no aprobado", "no aprobada", "x no"}
+# Columns of the Productos por Tienda sheet that are neither a store nor a product
+IGNORE_HEADERS = {"merchandiser", "mercaderista", "zona", "dia", "parada", "cadena", "ultimo reporte", "visit id",
+                  "notas", "nota", "productos agregados", "nota de ruta", "esperados codigos", "observaciones matriz",
+                  "observaciones", "region"}
+PRODUCT_CODE = re.compile(r"^\s*([A-Za-z]\d{1,4})\b")  # P01, "P01 Peppers & Onions Fajita Mix 32 oz"
+PREFERRED_SHEETS = ("surtido actual", "surtido")
 
 
 def norm(value) -> str:
@@ -69,7 +77,8 @@ def read_rows(filename: str, content: bytes) -> list[list]:
             raise ValueError("El servidor necesita el paquete openpyxl para leer Excel. "
                              "En la Mac: pip install openpyxl (o guarde el archivo como CSV).")
         wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
-        ws = wb.worksheets[0]
+        # The Productos por Tienda workbook keeps the store × product grid in "Surtido actual"
+        ws = next((w for w in wb.worksheets if norm(w.title) in PREFERRED_SHEETS), wb.worksheets[0])
         rows = [list(r) for r in ws.iter_rows(values_only=True)]
     elif name.endswith(".xls"):
         raise ValueError("Formato .xls antiguo: en Excel use Guardar como → Libro de Excel (.xlsx).")
@@ -86,6 +95,7 @@ class Matcher:
     sku_keys: dict = field(default_factory=lambda: defaultdict(set))
 
     def __post_init__(self):
+        self.store_codes = {norm(s.code): s.id for s in self.stores if getattr(s, "code", None)}
         for s in self.stores:
             base = s.name.split(" - ")[0] if " - " in s.name else s.name
             keys = {norm(s.name), norm(f"{s.name} {s.pueblo or ''}"), norm(base)}  # base alone: unique names resolve, shared ones report ambiguous
@@ -103,10 +113,16 @@ class Matcher:
             if sku.bhi_item_id:
                 self.sku_keys["item:" + digits(sku.bhi_item_id).lstrip("0")].add(sku.id)
             self.sku_keys["name:" + norm(sku.name)].add(sku.id)
+            if getattr(sku, "code", None):
+                self.sku_keys["code:" + norm(sku.code)].add(sku.id)
 
     def store(self, name, pueblo=None, store_id=None):
         """Returns (store_id or None, problem or None)."""
         if store_id not in (None, ""):
+            if norm(store_id) in self.store_codes:  # the sheet's Store ID (e.g. "barceloneta-econo")
+                return self.store_codes[norm(store_id)], None
+            if not str(store_id).strip().isdigit():
+                return None, "no existe en la app"
             sid = int(digits(store_id) or 0)
             return (sid, None) if any(s.id == sid for s in self.stores) else (None, "no existe")
         candidates = []
@@ -123,6 +139,10 @@ class Matcher:
 
     def sku(self, upc=None, item=None, name=None):
         tries = []
+        for value in (item, name, upc):  # a product code (P01) first: it never changes
+            code = PRODUCT_CODE.match(str(value or ""))
+            if code:
+                tries.append("code:" + norm(code.group(1)))
         d = digits(upc)
         if len(d) >= 6:
             tries += ["upc:" + d, "upc:" + d.lstrip("0"), "upc:" + d[:-1].lstrip("0")]
@@ -189,7 +209,8 @@ def parse(rows: list[list], m: Matcher):
         return pairs, {"stores": bad_stores, "skus": bad_skus}, "lista"
 
     if has_store:  # Grid: stores down, products across the header
-        data_cols = [c for c in range(len(header)) if c not in (c_store, c_pueblo, c_sid) and header[c] not in (None, "")]
+        data_cols = [c for c in range(len(header)) if c not in (c_store, c_pueblo, c_sid)
+                     and header[c] not in (None, "") and norm(header[c]) not in IGNORE_HEADERS]
         col_sku = {}
         for c in data_cols:
             kid, why = m.sku(header[c], header[c], header[c])

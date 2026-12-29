@@ -1,0 +1,63 @@
+codigo,familia,producto,tamano,activo,upc,bhi_vendor_id,bhi_item_id,vinculo,antes_en_app
+P01,Congelado,Peppers & Onions Fajita Mix,32 oz,Sí,850049006989,213158E,373065,probable,Mezcla de Pimiento y Cebolla para Fajitas 2 lb
+P02,Congelado,Peppers & Onions Sofrito Mix,32 oz,Sí,850049006439,213158E,373057,probable,Mezcla de Pimiento y Cebolla 2 lb
+P03,Congelado,Peppers & Onions Sofrito Mix,16 oz,Sí,850049006446,213158E,373055,probable,Mezcla de Pimiento y Cebolla 1 lb
+P04,Congelado,Peppers & Onions Sofrito Mix,4 lb,Sí,850049006422,213158E,373046,probable,Mezcla de Pimiento y Cebolla 4 lb
+P05,Congelado,Masa de Alcapurrias,2 lb,Sí,850049005784,213158C,373037,exacto,Masa de Alcapurria 2 lb
+P06,Congelado,Masa de Guineo,2 lb,Sí,850049005746,213158C,373036,exacto,Masa de Guineo 2 lb
+P07,Congelado,Masa de Pasteles,2 lb,Sí,850049005760,213158C,373038,exacto,Masa de Pasteles 2 lb
+P08,Congelado,Masa de Yautía,2 lb,Sí,850049005708,213158C,373041,exacto,Masa de Yautía 2 lb
+P09,Congelado,Masa de Yuca,2 lb,Sí,850049005722,213158C,373040,exacto,Masa de Yuca 2 lb
+P10,Congelado,Pana en trozos,20 oz,Sí,850049005906,213158B,373029,exacto,Pana en Trozo 20 oz
+P11,Congelado,Pana en trozos,3 lb,Sí,850049005913,213158B,373030,exacto,Pana en Trozo 3 lb
+P12,Congelado,Sancocho Mix,2 lb,Sí,850049005869,213158C,373033,exacto,Sancocho 2 lb
+P13,Congelado,Yautía en trozos,2 lb,Sí,850049005807,213158C,373026,exacto,Yautía en Trozo 2 lb
+P14,Congelado,Yuca en trozos,14 oz,Sí,850049005845,213158C,373014,exacto,Yuca en Trozo 14 oz
+P15,Congelado,Yuca en trozos,2 lb,Sí,850049005821,213158C,373011,exacto,Yuca en Trozo 2 lb
+P16,Congelado,Yuca en trozos,5 lb,Sí,850049005838,213158C,373009,exacto,Yuca en Trozo 5 lb
+P17,Congelado,Ñame en trozos,2 lb,Sí,850049005814,213158C,373015,exacto,Ñame en Trozo 2 lb
+P18,Congelado,Palitos de Batata,20 oz,Sí,850049005944,213158B,373031,exacto,Palitos de Batata Blanca 20 oz
+P19,Congelado,Palitos de Batata,3 lb,Sí,850049005951,213158B,373032,exacto,Palitos de Batata Blanca 3 lb
+P20,Congelado,Palitos de Pana,20 oz,Sí,850049005920,213158B,373027,exacto,Palitos de Pana 20 oz
+P21,Congelado,Palitos de Yuca,20 oz,Sí,850049005852,213158C,373042,exacto,Palitos de Yuca 20 oz
+P22,Congelado,Tostones de Pana,20 oz,Sí,850049005333,213158B,373007,exacto,Tostones de Pana 20 oz
+P23,Congelado,Tostones de Pana,3 lb,Sí,850049005326,213158B,373008,exacto,Tostones de Pana 3 lb
+P24,Congelado,Tostones de Yuca,20 oz,Sí,850049006934,213158C,373056,exacto,Tostones de Yuca 20 oz
+P25,Congelado,Gandules,14 oz,Sí,850049006453,213158D,373053,exacto,Gandules Verdes Congelados 14 oz
+P26,Congelado,Gandules,5 lb,Sí,850049006477,213158D,373052,exacto,Gandules Verdes Congelados 5 lb
+P27,Refrigerado,Recaito Original,12 oz,Sí,850049005005,213358D,358007,exacto,Recaito Original 12 oz
+P28,Refrigerado,Recaito Original,32 oz,Sí,850049005012,213358D,358010,exacto,Recaito Original 32 oz
+P29,Refrigerado,Recaito Original,64 oz,Sí,850049005302,213358D,358033,probable,Recaito Original (Cash & Carry) 64 oz
+P30,Refrigerado,Recaito con Albahaca,12 oz,Sí,850049005043,213358D,358009,exacto,Recaito con Albahaca 12 oz
+P31,Refrigerado,Sofrito Mix,Grande,No,,,,nuevo,
+P32,Refrigerado,Sofrito Mix,Regular,No,,,,nuevo,
+P33,Refrigerado,Sofrito con Achiote,12 oz,Sí,850049005179,213358D,358002,exacto,Sofrito con Sazón y Achiote 12 oz
+P34,Refrigerado,Sofrito con Achiote,32 oz,Sí,850049005180,213358D,358013,exacto,Sofrito con Sazón y Achiote 32 oz
+P35,Refrigerado,Sofrito con Cúrcuma,12 oz,Sí,850049005227,213358D,358038,revisar,Recaito Sabor a Pollo y Curcuma 12 oz
+P36,Refrigerado,Sofrito con Cúrcuma,32 oz,Sí,850049005234,213358D,358039,revisar,Recaito Sabor a Pollo y Curcuma 32 oz
+P37,Refrigerado,Sofrito con Tomate,12 oz,Sí,850049005029,213358D,358008,exacto,Sofrito con Sazón y Tomate 12 oz
+P38,Refrigerado,Sofrito con Tomate,32 oz,Sí,850049005036,213358D,358014,exacto,Sofrito con Sazón y Tomate 32 oz
+P39,Refrigerado,Ajo Molido,8 oz,Sí,850049005067,213358D,358015,exacto,Ajo Molido 8 oz
+P40,Refrigerado,Ajo Molido,12 oz,Sí,850049005074,213358D,358020,exacto,Ajo Molido 12 oz
+P41,Refrigerado,Ajo Molido,32 oz,Sí,850049005081,213358D,358018,exacto,Ajo Molido 32 oz
+P42,Refrigerado,Ajo Molido,64 oz,Sí,850049005319,213358D,358037,probable,Ajo Molido (Costco) 64 oz
+P43,Refrigerado,Ajo Picado,8 oz,Sí,850049005203,213358D,358026,exacto,Ajo Picado 8 oz
+P44,Refrigerado,Ajo Picado,32 oz,Sí,850049005661,213358D,358032,exacto,Ajo Picado 32 oz
+P45,Refrigerado,Ajo Squeeze,12 oz,Sí,850049005265,213358D,358035,exacto,Squeeze! Ajo Molido 12 oz
+P46,Refrigerado,Adobo de Ajo Squeeze,12 oz,Sí,850049005258,213358D,358036,exacto,Squeeze! Adobo de Ajo 12 oz
+P47,Refrigerado,Ajo con Albahaca,8 oz,Sí,850049005098,213358D,358016,exacto,Ajo con Albahaca 8 oz
+P48,Refrigerado,Ajo con Albahaca,32 oz,Sí,850049005104,213358D,358030,exacto,Ajo con Albahaca 32 oz
+P49,Refrigerado,Ajo con Cilantro,8 oz,Sí,850049005111,213358D,358017,exacto,Ajo con Cilantro 8 oz
+P50,Refrigerado,Ajo con Cilantro,32 oz,Sí,850049005166,213358D,358022,exacto,Ajo con Cilantro 32 oz
+P51,Seco,Adobo Con Pimienta,10.5 oz,Sí,850049006217,,,exacto,Adobo con Pimienta 10.5 oz
+P52,Seco,Adobo Con Pimienta,28 oz,Sí,850049006347,,,exacto,Adobo con Pimienta 28 oz
+P53,Seco,Adobo Con Pimienta,3.75 lb,Sí,850049006507,,,exacto,Adobo con Pimienta 3.75 lb
+P54,Seco,Adobo Con Pimienta,7.50 lb,Sí,850049006194,,,exacto,Adobo con Pimienta 7.5 lb
+P55,Seco,Adobo Con Sazón Con Pimienta,10.5 oz,Sí,850049006187,,,exacto,Adobo con Sazón con Pimienta 10.5 oz
+P56,Seco,Adobo Con Sazón Con Pimienta,28 oz,Sí,850049006361,,,exacto,Adobo con Sazón con Pimienta 28 oz
+P57,Seco,Adobo Con Sazón Sin Pimienta,10.5 oz,Sí,850049006231,,,exacto,Adobo con Sazón sin Pimienta 10.5 oz
+P58,Seco,Adobo Con Sazón Sin Pimienta,28 oz,Sí,850049006378,,,exacto,Adobo con Sazón sin Pimienta 28 oz
+P59,Seco,Adobo Sin Pimienta,10.5 oz,Sí,850049006224,,,exacto,Adobo sin Pimienta 10.5 oz
+P60,Seco,Adobo Sin Pimienta,28 oz,Sí,850049006354,,,exacto,Adobo sin Pimienta 28 oz
+P61,Seco,Adobo Sin Pimienta,3.75 lb,Sí,850049006514,,,exacto,Adobo sin Pimienta 3.75 lb
+P62,Seco,Adobo Sin Pimienta,7.50 lb,Sí,850049006200,,,exacto,Adobo sin Pimienta 7.5 lb

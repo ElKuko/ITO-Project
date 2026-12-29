@@ -31,7 +31,7 @@ def list_skus(
         q = q.filter(SKU.category == category)
     if section:
         q = q.filter(SKU.section == section)
-    return q.order_by(SKU.name).all()
+    return q.order_by(SKU.code.is_(None), SKU.code, SKU.name).all()
 
 
 @router.get("/{sku_id}", response_model=SKUOut)
@@ -56,7 +56,7 @@ def update_sku(sku_id: int, req: SKUCreate, db: Session = Depends(get_db), _=Dep
     sku = db.query(SKU).filter(SKU.id == sku_id).first()
     if not sku:
         raise HTTPException(status_code=404, detail="SKU not found")
-    for key, val in req.model_dump().items():
+    for key, val in req.model_dump(exclude_unset=True).items():  # fields the form doesn't send are kept
         setattr(sku, key, val)
     db.commit()
     db.refresh(sku)

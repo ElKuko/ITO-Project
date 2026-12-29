@@ -2265,7 +2265,7 @@ async function loadStoreApprovals() {
         ${sectionSkus.map(sku => `
           <li class="approval-item">
             <input type="checkbox" id="sku-${sku.id}" value="${sku.id}" ${approvedIds.has(sku.id) ? 'checked' : ''}>
-            <label for="sku-${sku.id}">${sku.name} <span class="meta">(${sku.brand})</span></label>
+            <label for="sku-${sku.id}">${sku.code ? `<b>${escapeHtml(sku.code)}</b> · ` : ''}${escapeHtml(sku.name)}</label>
           </li>
         `).join('')}
       `;
@@ -2743,14 +2743,15 @@ function renderSkuTable(skus) {
           <table>
             <thead>
               <tr>
-                <th>Nombre</th><th>Marca</th><th>Categoría</th><th>UPC</th><th>BHI Vendor</th><th>BHI Item</th><th>Estado</th><th>Acciones</th>
+                <th>Código</th><th>Nombre</th><th>Marca</th><th>Categoría</th><th>UPC</th><th>BHI Vendor</th><th>BHI Item</th><th>Estado</th><th>Acciones</th>
               </tr>
             </thead>
             <tbody>
               ${sectionSkus.map(s => `
                 <tr class="${!s.is_active ? 'inactive-row' : ''}">
-                  <td>${s.name}</td>
-                  <td>${s.brand}</td>
+                  <td>${escapeHtml(s.code || '-')}</td>
+                  <td>${escapeHtml(s.name)}</td>
+                  <td>${escapeHtml(s.brand)}</td>
                   <td>${s.category || '-'}</td>
                   <td>${s.barcode || '-'}</td>
                   <td>${escapeHtml(s.bhi_vendor_id || '-')}</td>
@@ -2777,12 +2778,17 @@ function filterSkuTable() {
   const search = (document.getElementById('admin-skus-search')?.value || '').toLowerCase();
   const filtered = adminData.skus.filter(s =>
     s.name.toLowerCase().includes(search) ||
+    (s.code || '').toLowerCase().includes(search) ||
     s.brand.toLowerCase().includes(search) ||
     (s.barcode && s.barcode.includes(search)) ||
     (s.bhi_item_id && s.bhi_item_id.includes(search))
   );
   renderSkuTable(filtered);
 }
+
+const FAMILY_CATEGORY = {
+  congelados: 'Productos Congelados', produce: 'Productos Refrigerados', provisiones: 'Productos Secos',
+};
 
 function showSkuModal(skuId = null) {
   const modal = document.getElementById('modal-sku');
@@ -2801,6 +2807,8 @@ function showSkuModal(skuId = null) {
       document.getElementById('sku-brand').value = sku.brand;
       document.getElementById('sku-category').value = sku.category || '';
       document.getElementById('sku-barcode').value = sku.barcode || '';
+      document.getElementById('sku-code').value = sku.code || '';
+      document.getElementById('sku-section').value = sku.section || '';
       document.getElementById('sku-bhi-vendor').value = sku.bhi_vendor_id || '';
       document.getElementById('sku-bhi-item').value = sku.bhi_item_id || '';
       document.getElementById('sku-image').value = sku.image_url || '';
@@ -2823,8 +2831,11 @@ async function saveSku(e) {
   const data = {
     name: document.getElementById('sku-name').value,
     brand: document.getElementById('sku-brand').value,
-    category: document.getElementById('sku-category').value || null,
+    // The category picks the distributor for seller messages; default it from the family
+    category: document.getElementById('sku-category').value || FAMILY_CATEGORY[document.getElementById('sku-section').value] || null,
     barcode: document.getElementById('sku-barcode').value || null,
+    code: document.getElementById('sku-code').value.trim().toUpperCase() || null,
+    section: document.getElementById('sku-section').value || null,
     bhi_vendor_id: document.getElementById('sku-bhi-vendor').value.trim() || null,
     bhi_item_id: document.getElementById('sku-bhi-item').value.trim() || null,
     image_url: document.getElementById('sku-image').value || null,

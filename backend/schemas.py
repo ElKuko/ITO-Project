@@ -84,6 +84,7 @@ class SKUCreate(BaseModel):
     brand: str
     category: Optional[str] = None
     section: Optional[str] = None  # produce | provisiones | congelados
+    code: Optional[str] = None  # P01… (Productos por Tienda)
     barcode: Optional[str] = None  # UPC
     bhi_vendor_id: Optional[str] = None
     bhi_item_id: Optional[str] = None
@@ -96,6 +97,7 @@ class SKUOut(BaseModel):
     brand: str
     category: Optional[str] = None
     section: Optional[str] = None  # produce | provisiones | congelados
+    code: Optional[str] = None  # P01… (Productos por Tienda)
     barcode: Optional[str] = None
     bhi_vendor_id: Optional[str] = None
     bhi_item_id: Optional[str] = None

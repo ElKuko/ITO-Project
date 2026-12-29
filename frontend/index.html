@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
-  <link rel="stylesheet" href="/css/style.css?v=20261229c">
+  <link rel="stylesheet" href="/css/style.css?v=20261229d">
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
 </head>
@@ -784,6 +784,19 @@
           <input type="text" id="sku-category" placeholder="Ej: Beverages, Dairy Alternative...">
         </div>
         <div class="form-group">
+          <label for="sku-section">Familia</label>
+          <select id="sku-section" required>
+            <option value="">Escoja…</option>
+            <option value="congelados">Congelado</option>
+            <option value="produce">Refrigerado</option>
+            <option value="provisiones">Seco</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="sku-code">Código (P01…)</label>
+          <input type="text" id="sku-code" autocapitalize="characters" placeholder="Ej. P63">
+        </div>
+        <div class="form-group">
           <label>UPC</label>
           <input type="text" id="sku-barcode" inputmode="numeric">
         </div>
@@ -1022,8 +1035,8 @@
   </div>
 
   <script src="/vendor/leaflet/leaflet.js"></script>
-  <script src="/js/api.js?v=20261229c"></script>
-  <script src="/js/app.js?v=20261229c"></script>
+  <script src="/js/api.js?v=20261229d"></script>
+  <script src="/js/app.js?v=20261229d"></script>
   <script>
     // Register service worker for PWA
     if ('serviceWorker' in navigator) {

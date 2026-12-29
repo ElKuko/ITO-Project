@@ -154,6 +154,7 @@ def apply_data_updates():
     updates = [
         ("ruta_centro_norte_2026_12", lambda db: __import__("scripts.seed_ruta_norte", fromlist=["x"]).sync_ruta_centro_norte(db)),
         ("ruta_centro_norte_22dic_es_martes_b", lambda db: __import__("scripts.seed_ruta_norte", fromlist=["x"]).fix_alt_week(db)),
+        ("catalogo_productos_por_tienda_2026_12", lambda db: __import__("scripts.sync_catalogo", fromlist=["x"]).sync_catalogo(db)),
     ]
     db = SessionLocal()
     try:
