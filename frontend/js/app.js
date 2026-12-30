@@ -53,7 +53,9 @@ async function handleLogin(e) {
   }
 }
 
-function handleLogout() {
+async function handleLogout() {
+  const waiting = await Outbox.pendingCount().catch(() => 0);
+  if (waiting && !confirm(`Hay ${waiting} cambio(s) de visitas que aún no se han subido.\n\nSe quedan guardados en este teléfono y se subirán cuando vuelva a entrar con su usuario. ¿Salir?`)) return;
   apiPost('/auth/logout', {}).catch(() => {});
   clearAuth();
   document.getElementById('pwchange-card').style.display = 'none';
@@ -116,6 +118,8 @@ function showApp() {
   document.getElementById('login-page').style.display = 'none';
   document.getElementById('app').style.display = 'block';
   document.getElementById('header-name').textContent = getUserName();
+  // Send whatever is waiting in the phone's outbox
+  Outbox.refreshState().then(() => Outbox.kick()).catch(err => console.error('outbox', err));
 
   const isAdmin = getUserRole() === 'admin';
 
@@ -185,7 +189,8 @@ const SECTION_LABELS = {
 
 let visitState = {
   step: 0,
-  visitId: null,
+  visitKey: null,            // the visit's id on this phone (works before the server has it)
+  visitId: null,             // the server's id, once known
   storeId: null,
   storeName: '',
   approvedSkus: [],          // All approved SKUs for the store
@@ -216,6 +221,7 @@ let visitState = {
 function resetVisitState() {
   visitState = {
     step: 0,
+    visitKey: null,
     visitId: null,
     storeId: null,
     storeName: '',
@@ -247,8 +253,44 @@ function resetVisitState() {
 
 // ── Visit State Persistence ─────────────────────────────────────────────────
 
+// A change of the current visit, saved in the phone's outbox and sent when there's signal.
+// path is relative to the visit, e.g. '/sku-report'.
+function visitOp(op) {
+  return Outbox.enqueue({ ...op, visitKey: visitState.visitKey, path: `/visits/{visit}${op.path}` });
+}
+
+// The sections' reports (counts, marks, góndolas), as plain JSON for saving on the phone.
+function serializeReports() {
+  return Object.fromEntries(Object.entries(skuReport.bySegment).map(([seg, r]) => [seg, {
+    ...r, notBought: [...r.notBought], agotado: [...(r.agotado || [])],
+  }]));
+}
+
+function restoreReports(saved) {
+  skuReport.bySegment = Object.fromEntries(Object.entries(saved || {}).map(([seg, r]) => [seg, {
+    ...r, notBought: new Set(r.notBought), agotado: new Set(r.agotado),
+  }]));
+  skuReport.allLocal = !!saved && Object.keys(saved).length === SEGMENTS_ALL.length;
+}
+
+// Photos taken without signal are shown from the phone's copy (a page reload loses the old
+// temporary links, so they're made again here).
+async function rehydrateLocalPhotos() {
+  for (const report of Object.values(skuReport.bySegment)) {
+    for (const pair of report.pairs) {
+      for (const kind of ['antes', 'despues']) {
+        const photo = pair[kind];
+        if (!photo) continue;
+        const b = photo.blobId ? await Outbox.getBlob(photo.blobId) : null;
+        if (b) photo.url = URL.createObjectURL(b.blob);
+        else if (photo.serverUrl) photo.url = photo.serverUrl;
+      }
+    }
+  }
+}
+
 function saveVisitProgress() {
-  if (!visitState.visitId || visitState.readOnly) return;
+  if (!visitState.visitKey || visitState.readOnly) return;
 
   const toSave = {
     visitState: {
@@ -261,6 +303,8 @@ function saveVisitProgress() {
     },
     workflowState: workflowState,
     workItemConditions: workItemConditions,
+    reports: serializeReports(),
+    reportsLocal: !!skuReport.allLocal,
     timestamp: Date.now(),
   };
   localStorage.setItem('ito_visit_progress', JSON.stringify(toSave));
@@ -271,8 +315,8 @@ function getSavedVisitProgress() {
     const saved = localStorage.getItem('ito_visit_progress');
     if (!saved) return null;
     const data = JSON.parse(saved);
-    // Expire after 24 hours
-    if (Date.now() - data.timestamp > 24 * 60 * 60 * 1000) {
+    // Expire after 36 hours (changes still waiting in the outbox are sent anyway)
+    if (Date.now() - data.timestamp > 36 * 60 * 60 * 1000) {
       clearSavedVisitProgress();
       return null;
     }
@@ -298,6 +342,12 @@ function restoreVisitProgress(saved) {
   };
   workflowState = saved.workflowState || workflowState;
   workItemConditions = saved.workItemConditions || {};
+  if (!visitState.visitKey && visitState.visitId) {  // saved by an older version of the app
+    visitState.visitKey = `srv-${visitState.visitId}`;
+    Outbox.mapVisit(visitState.visitKey, visitState.visitId);
+  }
+  restoreReports(saved.reports);
+  skuReport.allLocal = !!saved.reportsLocal;
 }
 
 let allStores = [];
@@ -311,15 +361,25 @@ async function loadVisitPage() {
     ]);
     allStores = stores;
     renderTodaysRoute(todaysRoute);
+    Outbox.refreshPack();  // keep the phone's copy of the day current
   } catch (err) {
-    toast('Error cargando datos');
+    // No signal: use the day downloaded earlier
+    const pack = await Outbox.pack();
+    if (pack) {
+      allStores = pack.stores;
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: PR_TIME_ZONE });
+      renderTodaysRoute(pack.route_today?.date === today ? pack.route_today : null);
+    } else {
+      toast('Sin señal y sin datos guardados en el teléfono. Conéctese una vez para descargar la ruta.', 5000);
+    }
   }
-  if (await resumeUnsentCommunication()) return;
 
   // Check for saved progress
   const saved = getSavedVisitProgress();
-  if (saved && saved.visitState.visitId) {
+  if (!(saved && (saved.visitState.visitKey || saved.visitState.visitId)) && await resumeUnsentCommunication()) return;
+  if (saved && (saved.visitState.visitKey || saved.visitState.visitId)) {
     restoreVisitProgress(saved);
+    await rehydrateLocalPhotos();
     if (visitState.step === 3 || visitState.step === 4) {
       enterSegment(workflowState.currentSegment || 'produce');
     } else {
@@ -330,7 +390,9 @@ async function loadVisitPage() {
     if (visitState.photos.arrival) {
       const arrivalPreview = document.getElementById('arrival-preview');
       if (arrivalPreview) {
-        arrivalPreview.innerHTML = `<img src="${visitState.photos.arrival}" alt="Llegada">`;
+        const src = String(visitState.photos.arrival);
+        arrivalPreview.innerHTML = src.startsWith('/uploads/')
+          ? `<img src="${escapeHtml(src)}" alt="Llegada">` : '<p class="meta">✓ Foto de llegada guardada</p>';
       }
       const btn1 = document.getElementById('btn-step1-next');
       if (btn1) btn1.disabled = false;
@@ -560,7 +622,7 @@ function nextStep() {
 }
 
 function prevStep() {
-  if (visitState.step === 1 && visitState.visitId) {
+  if (visitState.step === 1 && visitState.visitKey) {
     // Going back from step 1 to step 0 means changing store - confirm first
     if (!confirm('¿Desea cambiar de tienda? Se perderá todo el progreso de esta visita.')) {
       return;
@@ -623,20 +685,66 @@ async function startVisit() {
     };
   } catch { /* GPS unavailable */ }
 
-  // Create visit on server
-  try {
-    const resp = await apiPost('/visits/start', {
-      store_id: visitState.storeId,
-      latitude: visitState.gps.lat,
-      longitude: visitState.gps.lng,
-      gps_accuracy: visitState.gps.accuracy,
-    });
-    visitState.visitId = resp.visit_id;
-    showStep(1);
-    saveVisitProgress();
-  } catch (err) {
-    toast('Error iniciando visita: ' + err.message);
+  // The visit starts on the phone and is sent to the server (now if there's signal, later if not).
+  // Its SKUs come from the day downloaded to the phone, so it can be worked without signal.
+  const btn = document.getElementById('btn-start-visit');
+  btn.disabled = true;
+  const pack = await Outbox.pack();
+  const packSkus = pack?.store_skus?.[String(visitState.storeId)];
+  visitState.visitKey = Outbox.uuid();
+  visitState.visitId = null;
+  const op = await Outbox.enqueue({
+    visitKey: visitState.visitKey, kind: 'start', label: 'Inicio de visita', method: 'POST', path: '/visits/start',
+    json: {
+      store_id: visitState.storeId, latitude: visitState.gps.lat, longitude: visitState.gps.lng,
+      gps_accuracy: visitState.gps.accuracy, started_at: new Date().toISOString(), offline: false,
+    },
+  });
+  const sent = await Outbox.syncUntil(op, packSkus ? 6000 : 12000);
+  btn.disabled = false;
+  if (sent.status === 'failed') {
+    await Outbox.dropVisit(visitState.visitKey);
+    visitState.visitKey = null;
+    toast('Error iniciando visita: ' + sent.error, 5000);
+    return;
   }
+  if (sent.status === 'done') {
+    visitState.visitId = sent.result.visit_id;
+  } else {
+    if (!packSkus) {
+      await Outbox.dropVisit(visitState.visitKey);
+      visitState.visitKey = null;
+      toast('Sin señal, y esta tienda no está en los datos guardados en el teléfono. Necesita señal para empezar esta visita.', 6000);
+      return;
+    }
+    // Sent later: the server lets it through even if the last visit's messages are pending
+    await Outbox.amend(op.id, o => { o.json.offline = true; });
+    toast('Sin señal: la visita se guarda en el teléfono y se subirá sola.', 4000);
+  }
+  resetSkuReport();
+  if (packSkus) {
+    for (const seg of SEGMENTS_ALL) skuReport.bySegment[seg] = newLocalReport(packSkus[seg] || []);
+    skuReport.allLocal = true;
+  }
+  showStep(1);
+  saveVisitProgress();
+}
+
+const SEGMENTS_ALL = ['produce', 'provisiones', 'congelados'];
+
+// A section's report for a new visit, built on the phone from the day's data.
+function newLocalReport(skus) {
+  return {
+    skus: skus.map(s => ({ ...s, cajas_puestas: null, cajas_faltaron: null, inventario: null, no_se_compra: false, agotado: false })),
+    editable: true,
+    counts: Object.fromEntries(skus.map(s => [s.id, { p: null, f: null, i: null }])),
+    notBought: new Set(),
+    agotado: new Set(),
+    encargadoNombre: '',
+    encargadoApellido: '',
+    pairs: [],
+    dirty: false,
+  };
 }
 
 // ── Photo Capture ───────────────────────────────────────────────────────
@@ -658,26 +766,21 @@ async function onArrivalPhotoSelected(input) {
   const preview = document.getElementById('arrival-preview');
   preview.innerHTML = `<img src="${URL.createObjectURL(file)}">`;
 
-  // Upload to server
+  // Saved on the phone; uploaded now or as soon as there's signal
   try {
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('photo_type', 'arrival_proof');
-    formData.append('latitude', visitState.gps.lat || '');
-    formData.append('longitude', visitState.gps.lng || '');
-    formData.append('gps_accuracy', visitState.gps.accuracy || '');
-    formData.append('captured_at', new Date().toISOString());
-    formData.append('run_cv', 'false');
-
-    const photoResp = await api(`/visits/${visitState.visitId}/photos`, { method: 'POST', body: formData });
-    visitState.photos.arrival = photoResp.file_path;
-    toast('Foto guardada');
-
-    // Enable next button
+    await visitOp({
+      kind: 'arrival', label: 'Foto de llegada', method: 'POST', path: '/photos', blob: file,
+      form: {
+        photo_type: 'arrival_proof', latitude: visitState.gps.lat || '', longitude: visitState.gps.lng || '',
+        gps_accuracy: visitState.gps.accuracy || '', captured_at: new Date().toISOString(), run_cv: 'false',
+      },
+    });
+    visitState.photos.arrival = 'local';
+    toast(Outbox.state.online ? 'Foto guardada' : 'Foto guardada en el teléfono');
     document.getElementById('btn-step1-next').disabled = false;
     saveVisitProgress();
   } catch (err) {
-    toast('Error subiendo foto: ' + err.message);
+    toast('No se pudo guardar la foto en el teléfono: ' + err.message);
   }
 }
 
@@ -1332,7 +1435,7 @@ async function showVisitSummary() {
   let summaries, reports;
   try {
     summaries = await getSkuReportSummary();
-    reports = await loadCajasReports(visitState.visitId, summaries);
+    reports = skuReport.allLocal ? skuReport.bySegment : await loadCajasReports(visitState.visitId, summaries);
   } catch (err) {
     summaryEl.innerHTML = '<p class="meta">Error cargando resumen. Revise su conexión y vuelva a intentar.</p>';
     return;
@@ -1359,13 +1462,42 @@ async function submitVisit() {
 
   try {
     await saveSkuReports();
-    const visit = await apiPut(`/visits/${visitState.visitId}/complete`, {
-      notes: document.getElementById('visit-notes').value,
+    for (const seg of Object.keys(skuReport.bySegment)) {
+      const r = skuReport.bySegment[seg];
+      if (r.encargadoDirty) {
+        r.encargadoDirty = false;
+        await visitOp({ kind: 'encargado', label: `Encargado · ${SECTION_LABELS[seg]}`, method: 'PUT',
+          path: '/sku-report/encargado', json: { segment: seg, nombre: r.encargadoNombre, apellido: r.encargadoApellido },
+          coalesce: `enc:${seg}` });
+      }
+    }
+    if (!segmentsReady(await getSkuReportSummary())) {
+      toast('Complete todas las secciones antes de enviar la visita');
+      return;
+    }
+    const op = await visitOp({
+      kind: 'complete', label: `Envío de la visita · ${visitState.storeName}`, method: 'PUT', path: '/complete',
+      json: { notes: document.getElementById('visit-notes').value, completed_at: new Date().toISOString() },
     });
-
-    const when = visit.end_time ? formatPrDate(visit.end_time + 'Z', { dateStyle: 'medium', timeStyle: 'short' }) : '';
+    const sent = await Outbox.syncUntil(op, 15000);
+    if (sent.status === 'failed') {
+      await Outbox.drop(op.id);  // shown here; the visit stays open to fix it
+      toast('Error: ' + sent.error, 5000);
+      return;
+    }
     document.getElementById('visit-notes').value = '';
     clearSavedVisitProgress();
+    if (sent.status === 'offline') {
+      // Saved on the phone: it uploads by itself; the seller messages appear in Pendiente then
+      const store = visitState.storeName;
+      resetVisitState();
+      resetWorkflowState();
+      toast(`Visita de ${store} guardada en el teléfono. Se enviará sola cuando haya señal; luego avise a los vendedores.`, 6000);
+      loadVisitPage();
+      return;
+    }
+    const visit = sent.result;
+    const when = visit.end_time ? formatPrDate(visit.end_time + 'Z', { dateStyle: 'medium', timeStyle: 'short' }) : '';
     if (visit.communication_status === 'pending') {
       toast('¡Visita enviada! Ahora avise a los vendedores.', 4000);
       openCommunication(visit.id);
@@ -2460,7 +2592,15 @@ async function loadOfficeNotes() {
   const count = document.getElementById('office-notes-count');
   if (!list || !visitState.storeId) return;
   try {
-    const notes = (await apiGet(`/store-notes/?store_id=${visitState.storeId}`)).filter(n => n.status === 'publicada');
+    let notes;
+    try {
+      notes = (await apiGet(`/store-notes/?store_id=${visitState.storeId}`)).filter(n => n.status === 'publicada');
+    } catch (err) {
+      if (err.status) throw err;
+      const pack = await Outbox.pack();  // no signal: the notes downloaded with the day
+      notes = pack?.notes?.[String(visitState.storeId)];
+      if (!notes) throw err;
+    }
     count.textContent = notes.length ? `(${notes.length})` : '';
     list.innerHTML = notes.length
       ? notes.map(n => `<article class="office-note"><p class="office-note-meta">${noteByline(n)}</p>
@@ -4668,7 +4808,7 @@ function segmentsReady(summaries) {
 }
 
 async function updateSegmentStatuses() {
-  if (!visitState.visitId) return;
+  if (!visitState.visitKey) return;
   const submitBtn = document.getElementById('btn-go-submit');
   const hint = document.getElementById('segment-submit-hint');
 
@@ -4772,7 +4912,7 @@ function updateSegmentTabs() {
 }
 
 async function updateSegmentTabStatuses() {
-  if (!visitState.visitId) return;
+  if (!visitState.visitKey) return;
 
   try {
     const summaries = await getSkuReportSummary();
@@ -5973,15 +6113,50 @@ const SKR_ICON_CAMERA = '<svg aria-hidden="true" width="18" height="18" viewBox=
 
 function resetSkuReport() {
   clearTimeout(skuReportSaveTimer);
-  skuReport = { filter: 'all', query: '', bySegment: {} };
+  skuReport = { filter: 'all', query: '', bySegment: {}, allLocal: false };
 }
 
 function currentSkuReport() {
   return skuReport.bySegment[workflowState.currentSegment];
 }
 
+// Per-section status. A visit worked on this phone has all its sections here, so it's
+// computed on the phone (same rules as the server); otherwise it's asked from the server.
 function getSkuReportSummary() {
+  if (skuReport.allLocal && SEGMENTS_ALL.every(seg => skuReport.bySegment[seg])) {
+    return Promise.resolve(SEGMENTS_ALL.map(seg => localSegmentSummary(seg, skuReport.bySegment[seg])));
+  }
   return apiGet(`/visits/${visitState.visitId}/sku-report/summary`);
+}
+
+function localSegmentSummary(segment, report) {
+  const ids = report.skus.map(s => s.id);
+  const registered = ids.filter(id => isSkuRegistered(report.counts[id]));
+  const notBought = ids.filter(id => isNotBought(report, id));
+  const agotado = ids.filter(id => isAgotado(report, id));
+  const complete = ids.filter(id => isSkuComplete(report, id));
+  const inPair = new Set(report.pairs.flatMap(p => p.sku_ids));
+  const withAfter = new Set(report.pairs.filter(p => p.despues).flatMap(p => p.sku_ids));
+  const pending = unclassifiedSkus(report).length;
+  const encOk = !encargadoProblem(report);
+  let status = !ids.length ? 'no_aplica'
+    : complete.length === ids.length ? 'completado'
+    : (registered.length || report.pairs.length || notBought.length || agotado.length) ? 'en_progreso' : 'pendiente';
+  if (status === 'completado' && !encOk) status = 'en_progreso';
+  const sum = key => registered.reduce((t, id) => t + (report.counts[id][key] || 0), 0);
+  return {
+    segment, status,
+    encargado: encOk ? `${report.encargadoNombre.trim()} ${report.encargadoApellido.trim()}` : null,
+    encargado_nombre: report.encargadoNombre, encargado_apellido: report.encargadoApellido,
+    skus_total: ids.length, skus_pending_photo: pending, skus_no_se_compra: notBought.length,
+    skus_agotado: agotado.length,
+    skus_agotado_sin_cajas: agotado.filter(id => !isSkuComplete(report, id)).length,
+    skus_reported: registered.length, skus_with_before_photo: ids.filter(id => inPair.has(id)).length,
+    skus_with_after_photo: ids.filter(id => withAfter.has(id)).length, skus_complete: complete.length,
+    cajas_puestas: sum('p'), cajas_faltaron: sum('f'), pairs: report.pairs.length,
+    pairs_without_after: report.pairs.filter(p => !p.despues).length,
+    pairs_flagged: report.pairs.filter(p => (p.flags || []).length).length,
+  };
 }
 
 // counts[skuId] = { p, f }: both null until the SKU is registered (0 is a real entry).
@@ -6004,6 +6179,9 @@ async function loadSkuReport(segment, visitId = visitState.visitId) {
 // The section's report, loading it if needed (shared by the camera that opens on entering a section).
 function ensureSkuReport(segment) {
   if (skuReport.bySegment[segment]) return Promise.resolve(skuReport.bySegment[segment]);
+  if (!visitState.visitId) {
+    return Promise.reject(new Error('la visita aún no se ha subido. Espere a tener señal.'));
+  }
   skuReport.loading = skuReport.loading || {};
   if (!skuReport.loading[segment]) {
     skuReport.loading[segment] = loadSkuReport(segment)
@@ -6098,17 +6276,24 @@ function skuReportItems(report) {
   });
 }
 
+// Counts go to the phone's outbox (sent in order, when there's signal). A newer save of the
+// same section replaces one that hasn't been sent yet.
 async function saveDirtySkuReports() {
+  if (visitState.readOnly && getUserRole() !== 'admin') return;
   for (const [segment, report] of Object.entries(skuReport.bySegment)) {
     if (!report.dirty) continue;
     report.dirty = false;
     try {
-      await apiPut(`/visits/${visitState.visitId}/sku-report`, { segment, items: skuReportItems(report) });
+      await visitOp({
+        kind: 'counts', label: `Cajas · ${SECTION_LABELS[segment]}`, method: 'PUT', path: '/sku-report',
+        json: { segment, items: skuReportItems(report) }, coalesce: `counts:${segment}`,
+      });
     } catch (err) {
       report.dirty = true;
       throw err;
     }
   }
+  saveVisitProgress();
   setSaveWarning(false);
 }
 
@@ -6440,9 +6625,11 @@ async function saveEncargado() {
   if (!report || !report.encargadoDirty || visitState.readOnly) return;
   report.encargadoDirty = false;
   try {
-    await apiPut(`/visits/${visitState.visitId}/sku-report/encargado`, {
-      segment, nombre: report.encargadoNombre, apellido: report.encargadoApellido,
+    await visitOp({
+      kind: 'encargado', label: `Encargado · ${SECTION_LABELS[segment]}`, method: 'PUT', path: '/sku-report/encargado',
+      json: { segment, nombre: report.encargadoNombre, apellido: report.encargadoApellido }, coalesce: `enc:${segment}`,
     });
+    saveVisitProgress();
   } catch (err) {
     report.encargadoDirty = true;
     setSaveWarning(err);
@@ -6646,15 +6833,63 @@ function pickCameraPhoto(onPhoto) {
   input.click();
 }
 
-function pairPhotoForm(file) {
-  const formData = new FormData();
-  formData.append('file', file);
-  formData.append('file_modified_at', String(file.lastModified || ''));
-  formData.append('latitude', visitState.gps.lat || '');
-  formData.append('longitude', visitState.gps.lng || '');
-  formData.append('gps_accuracy', visitState.gps.accuracy || '');
-  return formData;
+// Fields sent with a góndola photo; taken_at is the phone's time (the photo may upload later).
+function pairPhotoFields(file, takenAt) {
+  return {
+    file_modified_at: String(file.lastModified || ''), taken_at: takenAt,
+    latitude: visitState.gps.lat || '', longitude: visitState.gps.lng || '', gps_accuracy: visitState.gps.accuracy || '',
+  };
 }
+
+// A góndola photo as the phone shows it until (and after) it's uploaded.
+function localPhoto(file, takenAt, blobId) {
+  return { id: null, url: URL.createObjectURL(file), captured_at: takenAt, blobId };
+}
+
+function updatePairTiming(pair) {
+  if (!pair.despues) { pair.minutes_between = null; pair.flags = []; return; }
+  const secs = (new Date(pair.despues.captured_at) - new Date(pair.antes.captured_at)) / 1000;
+  pair.minutes_between = Math.round(secs / 6) / 10;
+  pair.flags = secs < 60 ? ['despues_rapida'] : [];
+}
+
+// Queues a góndola photo (with the file) and returns the op's photo blob id.
+async function queuePairPhoto(kind, groupId, file, takenAt, extra = {}) {
+  const op = await visitOp({
+    kind: 'pair-photo', label: kind === 'new' ? 'Foto antes' : kind === 'antes' ? 'Foto antes (repetida)' : 'Foto después',
+    method: 'POST', path: kind === 'new' ? '/photo-pairs' : `/photo-pairs/${groupId}/${kind}`, blob: file,
+    form: { ...pairPhotoFields(file, takenAt), ...extra },
+  });
+  return op.blobId;
+}
+
+// When a photo reaches the server, the phone's copy switches to the server's.
+Outbox.onSynced((op, result) => {
+  if (op.kind === 'pair-photo' && result?.group_id) {
+    for (const report of Object.values(op.visitKey === visitState.visitKey ? skuReport.bySegment : {})) {
+      const pair = report.pairs.find(p => p.group_id === result.group_id);
+      if (!pair) continue;
+      for (const kind of ['antes', 'despues']) {
+        if (pair[kind] && result[kind] && pair[kind].blobId === op.blobId) {
+          // keep showing the phone's copy now; after a reload the server's copy is used
+          pair[kind] = { ...result[kind], url: pair[kind].url, serverUrl: result[kind].url, blobId: null };
+        }
+      }
+      saveVisitProgress();
+    }
+  }
+  if (op.kind === 'arrival' && result?.file_path && op.visitKey === visitState.visitKey) {
+    visitState.photos.arrival = result.file_path;
+    saveVisitProgress();
+  }
+  if (op.kind === 'complete') {
+    refreshPendientesBadge();
+    if (result?.communication_status === 'pending' && !visitState.visitKey && visitState.step === 0
+        && document.getElementById('page-visit')?.classList.contains('active')) {
+      loadVisitPage();
+    }
+  }
+});
 
 function upsertPair(report, pair) {
   const i = report.pairs.findIndex(p => p.group_id === pair.group_id);
@@ -6712,14 +6947,21 @@ function startPhotoPair(skuId = null) {
     }
     if (workflowState.currentSegment !== segment) return;
     openPhotoSheet({
-      mode: 'new', file, url: URL.createObjectURL(file), originSkuId: skuId,
+      mode: 'new', file, takenAt: new Date().toISOString(), url: URL.createObjectURL(file), originSkuId: skuId,
       selected: new Set(skuId ? [skuId] : []),
       motivo: sinFotoMap(currentSkuReport()),
     });
   });
 }
 
-// Updates the phone's copy after the server accepted a "No está en la foto" mark (or its removal).
+function queueSinFoto(segment, skuId, motivo) {
+  return visitOp({
+    kind: 'sin-foto', label: 'No está en la foto', method: 'PUT', path: '/sku-report/sin-foto',
+    json: { segment, sku_id: skuId, motivo },
+  });
+}
+
+// Updates the phone's copy of a "No está en la foto" mark (or its removal).
 function applySinFoto(report, skuId, motivo) {
   report.notBought.delete(skuId);
   report.agotado.delete(skuId);
@@ -6738,15 +6980,21 @@ async function setSinFoto(skuId, motivo) {
   const segment = workflowState.currentSegment;
   skuReport.whyFor = null;
   if (sinFotoMotivo(report, skuId) === motivo) { renderSkuReport(); return; }
+  if (pairOfSku(report, skuId) && motivo) {
+    toast(`Este SKU está en la Góndola ${pairOfSku(report, skuId).number}. Quítelo de la góndola primero.`, 4500);
+    renderSkuReport();
+    return;
+  }
   try {
     await saveSkuReports().catch(() => {});  // pending counts go first, so they can't overwrite the reset
-    await apiPut(`/visits/${visitState.visitId}/sku-report/sin-foto`, { segment, sku_id: skuId, motivo });
+    await queueSinFoto(segment, skuId, motivo);
   } catch (err) {
     toast('Error: ' + err.message, 4500);
     renderSkuReport();
     return;
   }
   applySinFoto(report, skuId, motivo);
+  saveVisitProgress();
   if (motivo === 'agotado' && !skuReport.gated) toast('Agotado: indique las cajas para ordenar (mínimo 1).', 3500);
   const wasGated = skuReport.gated;
   renderSkuReport();
@@ -6758,58 +7006,84 @@ function editPairSkus(groupId) {
   openPhotoSheet({ mode: 'edit', groupId, url: pair.antes.url, selected: new Set(pair.sku_ids) });
 }
 
-async function pairRequest(path, options, okMessage) {
-  const report = currentSkuReport();
+// A góndola change: saved on the phone right away, sent to the server in order.
+async function pairChange(op, apply, okMessage) {
   try {
-    const result = await api(`/visits/${visitState.visitId}/photo-pairs${path}`, options);
-    if (result?.group_id) upsertPair(report, result);
-    if (okMessage) toast(okMessage);
-    renderSkuReport();
-    return result;
+    await visitOp(op);
   } catch (err) {
-    toast('Error: ' + err.message, 4500);
-    return null;
+    toast('No se pudo guardar en el teléfono: ' + err.message, 4500);
+    return false;
   }
+  apply(currentSkuReport());
+  saveVisitProgress();
+  if (okMessage) toast(okMessage);
+  renderSkuReport();
+  return true;
 }
 
 function takeFotoDespues(groupId) {
+  const segment = workflowState.currentSegment;
+  const report = currentSkuReport();
+  const pair = report.pairs.find(p => p.group_id === groupId);
+  const missing = pair.sku_ids.filter(id => !isSkuRegistered(report.counts[id]));
+  if (missing.length) {
+    toast(`Registre las cajas puestas o para ordenar de ${missing.length} SKU(s) de la Góndola ${pair.number} antes de tomar la foto después.`, 4500);
+    return;
+  }
   pickCameraPhoto(async file => {
-    toast('Subiendo foto después…');
+    const takenAt = new Date().toISOString();
     try {
-      await saveSkuReports();  // the server checks the góndola's counts, so send any pending ones first
+      await saveSkuReports();  // the server checks the góndola's counts, so they go first
+      const blobId = await queuePairPhoto('despues', groupId, file, takenAt);
+      const r = skuReport.bySegment[segment];
+      const p = r.pairs.find(x => x.group_id === groupId);
+      p.despues = localPhoto(file, takenAt, blobId);
+      updatePairTiming(p);
     } catch (err) {
-      toast('No se pudieron guardar las cajas. Revise su conexión e intente de nuevo.', 4500);
+      toast('No se pudo guardar la foto en el teléfono: ' + err.message, 4500);
       return;
     }
-    const pair = currentSkuReport().pairs.find(p => p.group_id === groupId);
-    pairRequest(`/${groupId}/despues`, { method: 'POST', body: pairPhotoForm(file) },
-      `Foto después guardada · Góndola ${pair.number}`);
+    saveVisitProgress();
+    toast(`Foto después guardada · Góndola ${pair.number}`);
+    if (workflowState.currentSegment === segment) renderSkuReport();
   });
 }
 
 function retakeFotoAntes(groupId) {
-  pickCameraPhoto(file => {
-    toast('Subiendo foto antes…');
-    pairRequest(`/${groupId}/antes`, { method: 'POST', body: pairPhotoForm(file) }, 'Foto antes reemplazada');
+  const segment = workflowState.currentSegment;
+  pickCameraPhoto(async file => {
+    const takenAt = new Date().toISOString();
+    try {
+      const blobId = await queuePairPhoto('antes', groupId, file, takenAt);
+      const p = skuReport.bySegment[segment].pairs.find(x => x.group_id === groupId);
+      p.antes = localPhoto(file, takenAt, blobId);
+    } catch (err) {
+      toast('No se pudo guardar la foto en el teléfono: ' + err.message, 4500);
+      return;
+    }
+    saveVisitProgress();
+    toast('Foto antes reemplazada');
+    if (workflowState.currentSegment === segment) renderSkuReport();
   });
 }
 
 function deleteFotoDespues(groupId) {
   if (!confirm('¿Eliminar la foto después? Podrá tomarla de nuevo.')) return;
-  pairRequest(`/${groupId}?only=despues`, { method: 'DELETE' }, 'Foto después eliminada');
+  pairChange({ kind: 'pair-delete', label: 'Eliminar foto después', method: 'DELETE', path: `/photo-pairs/${groupId}?only=despues` },
+    report => { const p = report.pairs.find(x => x.group_id === groupId); p.despues = null; updatePairTiming(p); },
+    'Foto después eliminada');
 }
 
 async function deletePhotoPair(groupId) {
   const report = currentSkuReport();
   const pair = report.pairs.find(p => p.group_id === groupId);
   if (!confirm(`¿Eliminar la Góndola ${pair.number} y sus fotos? Sus SKUs quedarán sin góndola.`)) return;
-  const ok = await pairRequest(`/${groupId}`, { method: 'DELETE' }, `Góndola ${pair.number} eliminada`);
-  if (ok) {
-    report.pairs = report.pairs.filter(p => p.group_id !== groupId);
-    // Renumber like the server does (order taken)
-    report.pairs.forEach((p, i) => { p.number = i + 1; });
-    renderSkuReport();
-  }
+  await pairChange({ kind: 'pair-delete', label: `Eliminar Góndola ${pair.number}`, method: 'DELETE', path: `/photo-pairs/${groupId}` },
+    r => {
+      r.pairs = r.pairs.filter(p => p.group_id !== groupId);
+      r.pairs.forEach((p, i) => { p.number = i + 1; });  // renumber like the server does (order taken)
+    },
+    `Góndola ${pair.number} eliminada`);
 }
 
 // The SKU list shown after a foto antes (mode 'new') or to change a góndola's SKUs (mode 'edit').
@@ -6932,24 +7206,28 @@ function closePhotoSheet() {
 // Saves the photo's góndola and any "No está en la foto" changes. Returns true on success.
 async function savePhotoSheetChoices(sheet, segment) {
   const report = skuReport.bySegment[segment];
-  const base = `/visits/${visitState.visitId}`;
   try {
     for (const id of report.skus.map(s => s.id)) {
       const want = sheet.motivo.get(id) || null;
       if (want !== sinFotoMotivo(report, id)) {
-        await apiPut(`${base}/sku-report/sin-foto`, { segment, sku_id: id, motivo: want });
+        await queueSinFoto(segment, id, want);
         applySinFoto(report, id, want);
       }
     }
     if (sheet.selected.size) {
-      const formData = pairPhotoForm(sheet.file);
-      formData.append('segment', segment);
-      formData.append('sku_ids', [...sheet.selected].join(','));
-      upsertPair(report, await api(`${base}/photo-pairs`, { method: 'POST', body: formData }));
+      const groupId = Outbox.uuid();
+      const skuIds = [...sheet.selected].sort((a, b) => a - b);
+      const blobId = await queuePairPhoto('new', null, sheet.file, sheet.takenAt,
+        { segment, sku_ids: skuIds.join(','), group_id: groupId });
+      upsertPair(report, {
+        group_id: groupId, number: report.pairs.length + 1, sku_ids: skuIds,
+        antes: localPhoto(sheet.file, sheet.takenAt, blobId), despues: null, minutes_between: null, flags: [],
+      });
     }
+    saveVisitProgress();
     return true;
   } catch (err) {
-    toast('No se pudo guardar la foto: ' + err.message, 5000);
+    toast('No se pudo guardar la foto en el teléfono: ' + err.message, 5000);
     return false;
   } finally {
     if (workflowState.currentSegment === segment) renderSkuReport();
@@ -6963,10 +7241,12 @@ async function confirmPhotoSheet() {
   if (sheet.mode === 'edit') {
     btn.disabled = true;
     btn.textContent = 'Guardando…';
-    const pair = await pairRequest(`/${sheet.groupId}`, {
-      method: 'PUT', body: JSON.stringify({ sku_ids: [...sheet.selected] }),
-    }, 'SKUs de la góndola actualizados');
-    if (pair) closePhotoSheet();
+    const ids = [...sheet.selected].sort((a, b) => a - b);
+    const ok = await pairChange({ kind: 'pair-skus', label: 'SKUs de la góndola', method: 'PUT',
+      path: `/photo-pairs/${sheet.groupId}`, json: { sku_ids: ids } },
+      report => { report.pairs.find(p => p.group_id === sheet.groupId).sku_ids = ids; },
+      'SKUs de la góndola actualizados');
+    if (ok) closePhotoSheet();
     else if (photoSheet === sheet) updatePhotoSheetConfirm();
     return;
   }
@@ -6974,7 +7254,7 @@ async function confirmPhotoSheet() {
   const segment = workflowState.currentSegment;
   const left = photoSheetRemaining();
   const url = sheet.url;
-  photoSheet = null;  // keep the photo file until it's uploaded
+  photoSheet = null;
   document.getElementById('skr-photo-sheet').hidden = true;
   document.body.classList.remove('skr-sheet-open');
   skuReport.pendingSave = savePhotoSheetChoices(sheet, segment).finally(() => URL.revokeObjectURL(url));
@@ -7239,6 +7519,8 @@ async function useSubmittedVisit(visitId) {
     const arrival = (v.photos || []).find(p => p.photo_type === 'arrival_proof');
     resetWorkflowState();
     visitState.visitId = v.id;
+    visitState.visitKey = `srv-${v.id}`;
+    await Outbox.mapVisit(visitState.visitKey, v.id);
     visitState.storeId = v.store_id;
     visitState.storeName = v.store?.name || '';
     visitState.photos = { arrival: arrival ? arrival.file_path : null };
@@ -7804,4 +8086,53 @@ async function saveMapDraft() {
   } catch (err) {
     toast('No se pudo guardar: ' + err.message, 5000);
   }
+}
+
+
+// ══════════════════════════════════════════════════════════════════════════
+// ═══ SIN SEÑAL: cambios guardados en el teléfono ══════════════════════════
+// ══════════════════════════════════════════════════════════════════════════
+//
+// The header shows what's waiting to upload. Tapping it lists changes the server refused
+// (they'd otherwise be lost silently), to retry or discard.
+
+async function openSyncProblems() {
+  const body = document.getElementById('sync-body');
+  const st = Outbox.state;
+  const failed = await Outbox.failedOps();
+  let html = '';
+  if (st.authProblem === 'login') {
+    html += '<p class="sync-note">Su sesión se cerró. Entre de nuevo con su usuario y los cambios se subirán solos.</p>';
+  } else if (st.pending && !st.online) {
+    html += `<p class="sync-note">📴 No hay señal. ${st.pending} cambio(s) están guardados en este teléfono y se subirán solos cuando haya señal. No cierre la sesión ni borre los datos del navegador.</p>`;
+  } else if (st.pending) {
+    html += `<p class="sync-note">⏫ Subiendo ${st.pending} cambio(s)…</p>`;
+  } else if (!failed.length) {
+    html += '<p class="sync-note">✓ Todo está subido.</p>';
+  }
+  if (failed.length) {
+    html += '<p class="sync-note is-failed">El servidor no aceptó estos cambios. Revise el motivo; puede intentar de nuevo o descartarlos.</p>';
+    html += failed.map(op => `<div class="sync-item">
+        <div><strong>${escapeHtml(op.label)}</strong>
+          <div class="meta">${formatPrDate(new Date(op.created).toISOString(), { dateStyle: 'short', timeStyle: 'short' })}</div>
+          <div class="sync-error">${escapeHtml(op.error || '')}</div></div>
+        <div class="sync-actions">
+          <button class="btn btn-outline btn-sm" onclick="syncRetry('${op.id}')">Intentar de nuevo</button>
+          <button class="btn btn-outline btn-sm is-danger" onclick="syncDiscard('${op.id}')">Descartar</button>
+        </div></div>`).join('');
+  }
+  body.innerHTML = html;
+  document.getElementById('modal-sync').style.display = 'flex';
+  Outbox.kick();
+}
+
+async function syncRetry(opId) {
+  await Outbox.retry(opId);
+  setTimeout(openSyncProblems, 1500);
+}
+
+async function syncDiscard(opId) {
+  if (!confirm('¿Descartar este cambio? No se subirá al servidor.')) return;
+  await Outbox.drop(opId);
+  openSyncProblems();
 }

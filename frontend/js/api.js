@@ -49,7 +49,8 @@ async function api(path, options = {}) {
   } catch (err) {
     // The request never reached the server (stopped, restarting, laptop asleep, no Wi-Fi…).
     // Browsers only say "Load failed" / "Failed to fetch", so explain it.
-    throw new Error('No hay conexión con el servidor. Verifique que el servidor esté encendido y que el teléfono esté en la misma red Wi-Fi.');
+    if (typeof Outbox !== 'undefined') Outbox.setOnline(false);
+    throw new Error('Sin señal: no hay conexión con el servidor.');
   }
   if (res.status === 401) {
     clearAuth();

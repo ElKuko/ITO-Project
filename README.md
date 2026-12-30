@@ -63,6 +63,26 @@ ITO-Project/
 └── README.md
 ```
 
+## Working without signal
+
+Visits keep working in stores with no signal (`frontend/js/offline.js`):
+
+- **Download the day:** whenever the app has signal it downloads the store list, today's route,
+  each route store's SKUs by section and office notes (`GET /api/offline/pack`). The app itself is
+  saved by the service worker (`frontend/sw.js`), so it opens without signal.
+- **Outbox:** every change of a visit (start, photos, counts, marks, encargado, submission) is
+  saved on the phone first (IndexedDB, photos included) and sent in order when there's signal.
+  Each change carries an `X-Client-Op-Id`; if it arrives twice (the answer was lost) the server
+  returns the saved answer instead of applying it again (`backend/offline_sync.py`).
+- **Times:** photos, the visit start and the submission keep the phone's time when it's
+  believable (not in the future, at most 36 h old, not before the visit started); photos also
+  record when they reached the server (`received_at`). Visits started without signal are marked
+  `started_offline`.
+- **Header:** shows "Sin señal · N por subir" while changes wait; changes the server refused are
+  listed there to retry or discard.
+- Limits: a store not on the user's routes needs signal to start a visit; iPhone only uploads
+  while the app is open, so merchandisers should open it once they have signal again.
+
 ## Database Schema
 
 ```

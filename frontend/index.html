@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
-  <link rel="stylesheet" href="/css/style.css?v=20261229f">
+  <link rel="stylesheet" href="/css/style.css?v=20261230a">
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
 </head>
@@ -58,6 +58,7 @@
     <header class="app-header">
       <h1>Ito</h1>
       <div style="display:flex;align-items:center;gap:10px;">
+        <button type="button" id="sync-status" class="sync-status" hidden onclick="openSyncProblems()" aria-live="polite"></button>
         <span class="user-info" id="header-name" onclick="showPasswordChange(false)" title="Cambiar contraseña" style="cursor:pointer;"></span>
         <button onclick="handleLogout()">Salir</button>
       </div>
@@ -897,6 +898,16 @@
   </div>
 
   <!-- Order Quantity Modal -->
+  <div id="modal-sync" class="modal" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="modal-sync-title">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 id="modal-sync-title">Cambios sin subir</h3>
+        <button class="modal-close" onclick="closeModal('modal-sync')">&times;</button>
+      </div>
+      <div id="sync-body" class="sync-body"></div>
+    </div>
+  </div>
+
   <div id="modal-orden-qty" class="modal" style="display:none;">
     <div class="modal-content modal-orden-qty">
       <div class="modal-header">
@@ -1050,8 +1061,9 @@
   </div>
 
   <script src="/vendor/leaflet/leaflet.js"></script>
-  <script src="/js/api.js?v=20261229f"></script>
-  <script src="/js/app.js?v=20261229f"></script>
+  <script src="/js/api.js?v=20261230a"></script>
+  <script src="/js/offline.js?v=20261230a"></script>
+  <script src="/js/app.js?v=20261230a"></script>
   <script>
     // Register service worker for PWA
     if ('serviceWorker' in navigator) {
