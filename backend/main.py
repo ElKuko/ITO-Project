@@ -11,7 +11,7 @@ from sqlalchemy import inspect, text
 from .database import engine, Base, SessionLocal
 from .models import SKU, User, Store
 from . import files
-from .routers import auth, stores, skus, approvals, visits, dashboard, users, routes, notifications, chat, annotations, reports, work_items, sellers, route_map, store_notes
+from .routers import auth, stores, skus, approvals, visits, dashboard, users, routes, notifications, chat, annotations, reports, work_items, sellers, route_map, store_notes, offline
 
 # Create all tables
 Base.metadata.create_all(bind=engine)
@@ -218,6 +218,10 @@ if _allowed_origins:
     )
 
 
+from .offline_sync import ClientOpMiddleware
+app.add_middleware(ClientOpMiddleware)
+
+
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     response = await call_next(request)
@@ -260,6 +264,7 @@ app.include_router(sellers.followup_router)
 app.include_router(route_map.router)
 app.include_router(store_notes.router)
 app.include_router(files.router)
+app.include_router(offline.router)
 
 @app.get("/api/health")
 def health_check():

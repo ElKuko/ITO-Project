@@ -1037,3 +1037,69 @@ def test_office_only_endpoints():
         assert getattr(client, method)(path, headers=admin, **kw).status_code in (200, 404), path
     # Merchandisers still read the list their visits use
     assert client.get(f"/api/approvals/?store_id={store_id}&effective=true", headers=merch).status_code == 200
+
+
+# ── Offline outbox (server side) ─────────────────────────────────────────────
+
+def test_offline_replay_is_safe_and_keeps_phone_times():
+    """Changes sent later from the phone's outbox: never applied twice, and they keep the
+    time they happened (when believable)."""
+    import uuid
+    from datetime import datetime, timedelta
+    from backend.models import StoreVisit, VisitPhoto
+    merch = login("merch1", "merch123")
+    db = SessionLocal()
+    visited = {v.store_id for v in db.query(StoreVisit.store_id)}
+    def produce_of(store_id):
+        return [a.sku_id for a in db.query(StoreSKUApproval).join(SKU).filter(
+            StoreSKUApproval.store_id == store_id, SKU.section == "produce", SKU.is_active == True)]
+    store = next(s for s in db.query(Store).order_by(Store.id.desc()) if s.id not in visited and produce_of(s.id))
+    produce = produce_of(store.id)
+    db.close()
+
+    # The day pack has the store's SKUs as a new visit would show them
+    pack = client.get("/api/offline/pack", headers=merch).json()
+    assert pack["stores"] and "route_today" in pack
+
+    started = (datetime.utcnow() - timedelta(minutes=40)).isoformat() + "Z"
+    op = {"X-Client-Op-Id": str(uuid.uuid4()), **merch}
+    body = {"store_id": store.id, "started_at": started, "offline": True}
+    first = client.post("/api/visits/start", json=body, headers=op)
+    again = client.post("/api/visits/start", json=body, headers=op)  # the phone retried
+    assert first.status_code == again.status_code == 200
+    assert first.json() == again.json() and again.headers.get("x-client-op-replayed") == "1"
+    visit = first.json()["visit_id"]
+    db = SessionLocal()
+    assert db.query(StoreVisit).filter_by(store_id=store.id, user_id=db.query(StoreVisit).get(visit).user_id).count() == 1
+    v = db.query(StoreVisit).get(visit)
+    assert v.started_offline and abs((v.start_time - datetime.fromisoformat(started[:-1])).total_seconds()) < 1
+    db.close()
+
+    # A góndola with the phone's id and time, sent twice
+    gid = str(uuid.uuid4())
+    taken = (datetime.utcnow() - timedelta(minutes=30)).isoformat() + "Z"
+    op = {"X-Client-Op-Id": str(uuid.uuid4()), **merch}
+    for _ in range(2):
+        r = client.post(f"/api/visits/{visit}/photo-pairs", headers=op, files={"file": ("p.png", PNG, "image/png")},
+                        data={"segment": "produce", "sku_ids": ",".join(map(str, produce)), "group_id": gid, "taken_at": taken})
+        assert r.status_code == 200, r.text
+        assert r.json()["group_id"] == gid
+    # …and even without the op id (answer lost before it was saved), the same góndola isn't duplicated
+    r = client.post(f"/api/visits/{visit}/photo-pairs", headers=merch, files={"file": ("p.png", PNG, "image/png")},
+                    data={"segment": "produce", "sku_ids": ",".join(map(str, produce)), "group_id": gid})
+    assert r.status_code == 200
+    db = SessionLocal()
+    photos = db.query(VisitPhoto).filter_by(visit_id=visit, gondola_group_id=gid).all()
+    assert len(photos) == 1
+    assert abs((photos[0].captured_at - datetime.fromisoformat(taken[:-1])).total_seconds()) < 1
+    assert photos[0].received_at > photos[0].captured_at
+    db.close()
+
+    # Unbelievable phone times fall back to the server's time
+    r = client.post(f"/api/visits/{visit}/photos", headers=merch, files={"file": ("p.png", PNG, "image/png")},
+                    data={"photo_type": "arrival_proof", "captured_at": "2030-01-01T00:00:00Z"})
+    assert abs((datetime.fromisoformat(r.json()["captured_at"].rstrip("Z")) - datetime.utcnow()).total_seconds()) < 60
+    r = client.post(f"/api/visits/{visit}/photos", headers=merch, files={"file": ("p.png", PNG, "image/png")},
+                    data={"photo_type": "arrival_proof",
+                          "captured_at": (datetime.utcnow() - timedelta(hours=2)).isoformat() + "Z"})  # before the visit
+    assert abs((datetime.fromisoformat(r.json()["captured_at"].rstrip("Z")) - datetime.utcnow()).total_seconds()) < 60

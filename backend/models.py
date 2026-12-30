@@ -132,6 +132,8 @@ class StoreVisit(Base):
     # Timestamps
     start_time = Column(DateTime, nullable=False, default=datetime.datetime.utcnow)
     end_time = Column(DateTime, nullable=True)
+    # The visit was started on the phone without signal and reached the server later
+    started_offline = Column(Boolean, default=False)
 
     # GPS from arrival
     latitude = Column(Float, nullable=True)
@@ -285,6 +287,9 @@ class VisitPhoto(Base):
     # When the image file itself was created, as reported by the phone (camera shots are
     # brand new; an older value means the picture came from the photo library)
     file_modified_at = Column(DateTime, nullable=True)
+    # When the server received it (captured_at is when it was taken; they differ for photos
+    # taken without signal and uploaded later)
+    received_at = Column(DateTime, nullable=True, default=datetime.datetime.utcnow)
     latitude = Column(Float, nullable=True)
     longitude = Column(Float, nullable=True)
     gps_accuracy = Column(Float, nullable=True)
@@ -551,3 +556,18 @@ class DataUpdate(Base):
 
     name = Column(String(100), primary_key=True)
     applied_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class ClientOp(Base):
+    """A change sent by the phone's outbox, identified by the id the phone gave it.
+    A retried send (signal lost before the answer arrived) gets the saved answer back
+    instead of being applied twice."""
+    __tablename__ = "client_ops"
+
+    op_id = Column(String(64), primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
+    method = Column(String(10), nullable=False)
+    path = Column(String(300), nullable=False)
+    status_code = Column(Integer, nullable=False)
+    response = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)

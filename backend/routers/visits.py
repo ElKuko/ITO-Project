@@ -34,6 +34,7 @@ from ..auth import get_current_user
 from ..quarters import effective_quarter
 from ..cv.void_detector import analyze_shelf_image
 from ..storage import storage
+from ..offline_sync import client_time
 
 router = APIRouter(prefix="/api/visits", tags=["visits"])
 
@@ -99,7 +100,8 @@ def start_visit(
     unsent = db.query(StoreVisit).filter(
         StoreVisit.user_id == current_user.id, StoreVisit.communication_status == "pending",
     ).first()
-    if unsent:
+    # (A visit started without signal is let through: its messages couldn't be sent anyway.)
+    if unsent and not req.offline:
         raise HTTPException(
             status_code=400,
             detail=f"Primero envíe los mensajes a los distribuidores de la visita a "
@@ -124,7 +126,8 @@ def start_visit(
     visit = StoreVisit(
         store_id=req.store_id,
         user_id=current_user.id,
-        start_time=datetime.utcnow(),
+        start_time=client_time(req.started_at) or datetime.utcnow(),
+        started_offline=bool(req.offline),
         latitude=req.latitude,
         longitude=req.longitude,
         gps_accuracy=req.gps_accuracy,
@@ -193,14 +196,9 @@ async def upload_photo(
     filename = f"{visit_id}_{photo_type}_{uuid.uuid4().hex}{ext}"
     file_url = await storage.upload(contents, filename, content_type)
 
-    # Parse captured_at if provided
-    photo_captured_at = datetime.utcnow()
-    # The arrival photo starts the "time in store" clock, so it uses server time, not the phone's
-    if captured_at and photo_type != "arrival_proof":
-        try:
-            photo_captured_at = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
-        except ValueError:
-            pass
+    # When it was taken: the phone's time if believable (photos taken without signal arrive
+    # later), never before the visit started; otherwise the server's time
+    photo_captured_at = client_time(captured_at, earliest=visit.start_time) or datetime.utcnow()
 
     # Run CV on gondola photos (only works with local storage)
     cv_results = None
@@ -809,7 +807,8 @@ def _parse_float(raw):
         return None
 
 
-async def _store_pair_photo(db, visit, segment, group_id, photo_type, file, lat, lng, acc, file_modified_at):
+async def _store_pair_photo(db, visit, segment, group_id, photo_type, file, lat, lng, acc, file_modified_at,
+                            taken_at=None):
     contents, ext, content_type = await read_image(file)
     filename = f"{visit.id}_{photo_type}_{uuid.uuid4().hex}{ext}"
     file_url = await storage.upload(contents, filename, content_type)
@@ -822,7 +821,8 @@ async def _store_pair_photo(db, visit, segment, group_id, photo_type, file, lat,
     photo = VisitPhoto(
         visit_id=visit.id, photo_type=photo_type, file_path=file_url, segment=segment,
         gondola_group_id=group_id,
-        captured_at=datetime.utcnow(),  # server time: the order of antes/después can't be faked
+        # The phone's time when believable (taken without signal, uploaded later), else server time
+        captured_at=client_time(taken_at, earliest=visit.start_time) or datetime.utcnow(),
         file_modified_at=modified,
         latitude=_parse_float(lat), longitude=_parse_float(lng), gps_accuracy=_parse_float(acc),
     )
@@ -847,17 +847,31 @@ async def create_photo_pair(
     longitude: str = Form(default=None),
     gps_accuracy: str = Form(default=None),
     file_modified_at: str = Form(default=None),  # File.lastModified, ms since epoch
+    taken_at: str = Form(default=None),  # when the photo was taken on the phone
+    group_id: str = Form(default=None),  # chosen by the phone, so later changes can refer to it offline
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Take a foto antes: starts a new pair covering the given SKUs."""
     _check_segment(segment)
     visit = _editable_visit_for_photos(db, visit_id, current_user)
+    if group_id:
+        try:
+            group_id = str(uuid.UUID(group_id))
+        except ValueError:
+            raise HTTPException(status_code=400, detail="group_id inválido")
+        existing = db.query(VisitPhoto).filter(VisitPhoto.gondola_group_id == group_id).first()
+        if existing is not None:
+            if existing.visit_id != visit.id:
+                raise HTTPException(status_code=400, detail="Esa góndola ya existe")
+            # Sent twice (the phone retried): the góndola is already there
+            return _pair_response(db, visit_id, existing.segment, group_id)
+    else:
+        group_id = str(uuid.uuid4())
     ids = _parse_sku_ids(sku_ids)
     _check_pair_skus(db, visit, segment, ids)
-    group_id = str(uuid.uuid4())
     photo = await _store_pair_photo(db, visit, segment, group_id, "sku_photo", file,
-                                    latitude, longitude, gps_accuracy, file_modified_at)
+                                    latitude, longitude, gps_accuracy, file_modified_at, taken_at)
     for sku_id in ids:
         db.add(PhotoSKULink(photo_id=photo.id, sku_id=sku_id))
     return _pair_response(db, visit_id, segment, group_id)
@@ -873,6 +887,7 @@ async def upload_pair_photo(
     longitude: str = Form(default=None),
     gps_accuracy: str = Form(default=None),
     file_modified_at: str = Form(default=None),
+    taken_at: str = Form(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -899,7 +914,7 @@ async def upload_pair_photo(
     old = pair[kind]
     photo_type = "sku_photo" if kind == "antes" else "sku_photo_after"
     photo = await _store_pair_photo(db, visit, segment, group_id, photo_type, file,
-                                    latitude, longitude, gps_accuracy, file_modified_at)
+                                    latitude, longitude, gps_accuracy, file_modified_at, taken_at)
     for sku_id in pair["sku_ids"]:
         db.add(PhotoSKULink(photo_id=photo.id, sku_id=sku_id))
     if old is not None:
@@ -1158,7 +1173,7 @@ async def complete_visit(
 
     visit.notes = req.notes
     visit.flags = req.flags
-    visit.end_time = datetime.utcnow()
+    visit.end_time = client_time(req.completed_at, earliest=visit.start_time) or datetime.utcnow()
     visit.status = "submitted"
 
     # Replace legacy whole-visit SKU actions only; work-item and box-report rows are kept

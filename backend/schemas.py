@@ -278,6 +278,10 @@ class VisitStartRequest(BaseModel):
     latitude: Optional[float] = None
     longitude: Optional[float] = None
     gps_accuracy: Optional[float] = None
+    # From the phone's outbox: when the visit was started on the phone, and whether it was
+    # started without signal (sent later)
+    started_at: Optional[str] = None
+    offline: bool = False
 
 
 class VisitStartResponse(BaseModel):
@@ -297,6 +301,7 @@ class VisitConditionChecks(BaseModel):
 
 class VisitCompleteRequest(BaseModel):
     """Step 5: Complete/submit the visit."""
+    completed_at: Optional[str] = None  # phone time, when sent later from the outbox
     # Per-section condition checks (new format)
     # Format: {"produce": {"prices": true, "pop": true, "presentable": true, "notes": ""}, ...}
     section_conditions: Optional[dict] = None
